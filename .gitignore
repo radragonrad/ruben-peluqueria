@@ -13,4 +13,6 @@ dist/
 .vscode/
 .idea/
 
-readme/
+readme/private/credentials.json
+
+private/
