@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../../private/config/db.php'; 
 require_once 'admin_check.php';
+requerirAdmin(); // dinero: solo el administrador (los empleados usan caja_empleado.php)
 
 $fecha_inicio = $_GET['inicio'];
 $fecha_fin = $_GET['fin'];

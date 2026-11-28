@@ -11,8 +11,17 @@ try {
 
     switch($metodo) {
         case 'GET':
-            // Obtenemos todos los servicios ordenados alfabéticamente
-            $stmt = $pdo->query("SELECT * FROM servicios WHERE 1 ORDER BY nombre ASC");
+            // Catálogo de servicios de UN peluquero concreto (cada empleado
+            // tiene su propio catálogo, ya no es compartido).
+            $peluquero_id = intval($_GET['peluquero_id'] ?? 0);
+            if (!$peluquero_id) {
+                http_response_code(400);
+                echo json_encode(["error" => "Falta peluquero_id"]);
+                exit;
+            }
+
+            $stmt = $pdo->prepare("SELECT * FROM servicios WHERE peluquero_id = ? ORDER BY nombre ASC");
+            $stmt->execute([$peluquero_id]);
             echo json_encode($stmt->fetchAll());
             break;
 
@@ -26,32 +35,40 @@ try {
                 exit;
             }
 
+            $peluquero_id = intval($data['peluquero_id'] ?? 0);
+            if (!$peluquero_id) {
+                echo json_encode(["success" => false, "error" => "Falta peluquero_id"]);
+                exit;
+            }
+
             $sql = "";
             $params = [];
 
             if(isset($data['id']) && !empty($data['id'])) {
                 // --- MODO ACTUALIZAR ---
-                $sql = "UPDATE servicios SET nombre=?, precio=?, duracion_min=?, descripcion=?, icono=?, activo=? WHERE id=?";
+                $sql = "UPDATE servicios SET nombre=?, precio=?, duracion_min=?, descripcion=?, icono=?, activo=?, peluquero_id=? WHERE id=?";
                 $params = [
-                    $data['nombre'], 
-                    $data['precio'], 
-                    $data['duracion_min'], 
-                    $data['descripcion'], 
-                    $data['icono'], 
-                    $data['activo'], 
+                    $data['nombre'],
+                    $data['precio'],
+                    $data['duracion_min'],
+                    $data['descripcion'],
+                    $data['icono'],
+                    $data['activo'],
+                    $peluquero_id,
                     $data['id']
                 ];
                 $action = "update";
             } else {
                 // --- MODO CREAR ---
-                $sql = "INSERT INTO servicios (nombre, precio, duracion_min, descripcion, icono, activo) VALUES (?, ?, ?, ?, ?, ?)";
+                $sql = "INSERT INTO servicios (nombre, precio, duracion_min, descripcion, icono, activo, peluquero_id) VALUES (?, ?, ?, ?, ?, ?, ?)";
                 $params = [
-                    $data['nombre'], 
-                    $data['precio'], 
-                    $data['duracion_min'], 
-                    $data['descripcion'], 
-                    $data['icono'], 
-                    1 // Activo por defecto al crear
+                    $data['nombre'],
+                    $data['precio'],
+                    $data['duracion_min'],
+                    $data['descripcion'],
+                    $data['icono'],
+                    1, // Activo por defecto al crear
+                    $peluquero_id
                 ];
                 $action = "insert";
             }

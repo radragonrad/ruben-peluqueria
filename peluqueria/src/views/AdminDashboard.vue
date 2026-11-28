@@ -22,13 +22,16 @@
       <nav class="sidebar-menu">
 
         <template v-for="(comp, key) in todasEtiquetas" :key="key">
-          <template v-if="!seccionesPermitidas || seccionesPermitidas.includes(key)">
+          <!-- «Mi caja» solo existe en la vista de empleado; el administrador usa la caja completa -->
+          <template v-if="seccionesPermitidas ? seccionesPermitidas.includes(key) : key !== 'cajaEmpleado'">
             <button
               @click="cambiarSeccion(key)"
               :class="{ active: seccionActiva === key }"
             >
               <i :class="iconos[key]"></i>
               {{ comp }}
+              <!-- Aviso de pedidos de la tienda pendientes de recoger -->
+              <span v-if="key === 'pedidos' && pedidosPendientes > 0" class="badge-menu">{{ pedidosPendientes }}</span>
             </button>
             <div v-if="key === 'caja'" class="menu-divider"></div>
           </template>
@@ -45,18 +48,19 @@
     </aside>
 
     <main class="main-content">      
-      <component :is="componenteActual" @cambiar-seccion="cambiarSeccion($event)"/>
+      <component :is="componenteActual" @cambiar-seccion="cambiarSeccion($event)" @pedidos-actualizados="cargarContadorPedidos"/>
     </main>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, provide, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, provide, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import AdminReportes from '../components/admin/AdminReportes.vue';
 import AdminInformes from '../components/admin/AdminInformes.vue';
 import AdminUsuarios from '../components/admin/AdminUsuarios.vue';
 import AdminServicios from '../components/admin/AdminServicios.vue';
+import AdminProductos from '../components/admin/AdminProductos.vue';
 // import AdminReservas from '../components/admin/AdminReservas.vue';
 import AdminHorarios from '../components/admin/AdminHorarios.vue';
 import AdminHorariosPeluquero from '../components/admin/AdminHorariosPeluquero.vue';
@@ -64,6 +68,8 @@ import AdminDiasExcepciones from '../components/admin/AdminDiasExcepciones.vue';
 // import AdminAgendar from '../components/admin/AdminAgendar.vue';
 import Analisis from '../components/admin/AnalisisView.vue';
 import Caja from '../components/admin/AdminCaja.vue';
+import CajaEmpleado from '../components/admin/AdminCajaEmpleado.vue';
+import AdminPedidos from '../components/admin/AdminPedidos.vue';
 import Etiquetas from '../components/admin/AdminEtiquetas.vue';
 import Promociones from '../components/admin/AdminPromos.vue';
 import CitasView from '../components/admin/CitasView.vue'; // Cambia el origen al nuevo archivo
@@ -81,10 +87,13 @@ const peluqueroActivo = ref(null);
 
 // Secciones accesibles cuando el contexto es "empleado" (el usuario logueado
 // es empleado, o el peluquero seleccionado en el switcher lo es): pueden ver
-// y gestionar sus propias citas y su propio horario, pero nada más.
+// y gestionar sus propias citas, su horario, sus servicios y «Mi caja» (solo lo
+// suyo de hoy y registrar gastos), pero nada más.
+const SECCIONES_EMPLEADO = ['citas', 'pedidos', 'cajaEmpleado', 'horariosPeluquero', 'servicios'];
+
 const seccionesPermitidas = computed(() => {
   const esContextoEmpleado = rolUsuario.value === 'empleado' || peluqueroActivo.value?.rol === 'empleado';
-  return esContextoEmpleado ? ['citas', 'horariosPeluquero'] : null; // null = sin restricción
+  return esContextoEmpleado ? SECCIONES_EMPLEADO : null; // null = sin restricción
 });
 
 const peluqueroActivoId = computed({
@@ -97,7 +106,7 @@ const peluqueroActivoId = computed({
 // Al cambiar de peluquero, ajustar sección activa
 watch(peluqueroActivo, (nuevo) => {
   const permitido = (rolUsuario.value === 'empleado' || nuevo?.rol === 'empleado')
-    ? ['citas', 'horariosPeluquero']
+    ? SECCIONES_EMPLEADO
     : null;
 
   if (permitido && !permitido.includes(seccionActiva.value)) {
@@ -109,7 +118,24 @@ watch(peluqueroActivo, (nuevo) => {
 
 provide('peluqueroActivo', peluqueroActivo);
 
+// ── Aviso de pedidos de la tienda pendientes de recoger (contador en el menú) ──
+const pedidosPendientes = ref(0);
+let temporizadorPedidos = null;
+
+const cargarContadorPedidos = async () => {
+  try {
+    const res = await fetch('/backend/api/gestion_pedidos.php?contador=1', { credentials: 'include' });
+    if (!res.ok) return;
+    const data = await res.json();
+    pedidosPendientes.value = Number(data.pendientes) || 0;
+  } catch { /* es solo un aviso: si falla, no pasa nada */ }
+};
+
+onBeforeUnmount(() => { if (temporizadorPedidos) clearInterval(temporizadorPedidos); });
+
 onMounted(async () => {
+  cargarContadorPedidos();
+  temporizadorPedidos = setInterval(cargarContadorPedidos, 60000);   // los pedidos nuevos avisan solos
   rolUsuario.value = localStorage.getItem('rol') ?? 'usuario';
   nombreUsuario.value = localStorage.getItem('nombre') || localStorage.getItem('usuario') || 'Usuario';
 
@@ -131,10 +157,13 @@ onMounted(async () => {
 const todasEtiquetas = {
   reportes: 'Reportes',
   citas: 'Citas',
+  pedidos: 'Pedidos',
+  cajaEmpleado: 'Mi caja',
   analisis: 'Análisis',
   caja: 'Caja',
   usuarios: 'Usuarios',
   servicios: 'Servicios',
+  productos: 'Productos',
   horarios: 'Horarios',
   horariosPeluquero: 'Horarios Peluqueros',
   excepciones: 'Excepciones',
@@ -148,6 +177,7 @@ const iconos = {
   reportes: 'fas fa-chart-line',
   usuarios: 'fas fa-users',
   servicios: 'fas fa-concierge-bell',
+  productos: 'fas fa-shopping-bag',
   // reservas: 'fas fa-calendar-check',
   horarios: 'fas fa-clock',
   horariosPeluquero: 'fas fa-user-clock',
@@ -156,6 +186,8 @@ const iconos = {
   // agendar: 'fas fa-calendar-check',
   analisis: 'fas fa-chart-pie',
   caja: 'fas fa-cash-register',
+  cajaEmpleado: 'fas fa-cash-register',
+  pedidos: 'fas fa-box',
   etiquetas: 'fas fa-tags',
   Promociones: 'fas fa-ticket-alt',
   informes: 'fas fa-file-alt'
@@ -165,6 +197,7 @@ const componentes = {
   reportes: AdminReportes,
   usuarios: AdminUsuarios,
   servicios: AdminServicios,
+  productos: AdminProductos,
   // reservas: AdminReservas,
   citas: CitasView,
   horarios: AdminHorarios,
@@ -173,6 +206,8 @@ const componentes = {
   // agendar: AdminAgendar,
   analisis: Analisis,
   caja: Caja,
+  cajaEmpleado: CajaEmpleado,
+  pedidos: AdminPedidos,
   etiquetas: Etiquetas,
   Promociones: Promociones,
   informes: AdminInformes
@@ -248,6 +283,23 @@ const logout = () => {
 }
 
 .sidebar-menu button i { width: 20px; text-align: center; }
+
+.badge-menu {
+  margin-left: auto;
+  background: #e75480;
+  color: white;
+  font-size: 0.72rem;
+  font-weight: 800;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: latido 2s infinite;
+}
+@keyframes latido { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
 
 .sidebar-menu button:hover, .sidebar-menu button.active {
   background: #2b2b2b;

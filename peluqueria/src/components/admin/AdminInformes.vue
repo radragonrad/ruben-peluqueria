@@ -28,12 +28,12 @@
           <span class="card-cta">Ver reseñas <i class="fas fa-arrow-right"></i></span>
         </button>
 
-        <div class="card-informe proximamente">
-          <i class="fas fa-file-invoice-dollar"></i>
-          <h3>Ingresos por periodo</h3>
-          <p>Evolución de facturación filtrable por fechas.</p>
-          <span class="badge-prox">Próximamente</span>
-        </div>
+        <button class="card-informe disponible" @click="seccionActiva = 'evolucion'">
+          <i class="fas fa-chart-line"></i>
+          <h3>Evolución</h3>
+          <p>Ganancia, ventas y usuarios registrados por periodo. Compara meses y peluqueros.</p>
+          <span class="card-cta">Ver evolución <i class="fas fa-arrow-right"></i></span>
+        </button>
 
         <div class="card-informe proximamente">
           <i class="fas fa-user-clock"></i>
@@ -543,11 +543,25 @@
       </template>
     </template><!-- fin resenas -->
 
+    <!-- ── Sección: Evolución ── -->
+    <template v-else-if="seccionActiva === 'evolucion'">
+
+      <div class="informe-header">
+        <button class="btn-volver" @click="seccionActiva = null">
+          <i class="fas fa-arrow-left"></i> Informes
+        </button>
+        <h2><i class="fas fa-chart-line"></i> Evolución</h2>
+      </div>
+
+      <InformeEvolucion />
+    </template><!-- fin evolucion -->
+
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue';
+import InformeEvolucion from './InformeEvolucion.vue';
 
 const seccionActiva = ref(null);
 const clientes = ref([]);

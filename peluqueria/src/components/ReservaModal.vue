@@ -8,22 +8,75 @@
             <div v-else></div> <button @click="cerrar" class="btn-close">×</button>
           </div>
           <h2 class="header-title">
-            {{ paso === 1 ? 'Peluqueros Disponibles' : 'Seleccione Fecha y hora' }}
+            {{ paso === 1 ? 'Peluqueros Disponibles' : paso === 2 ? 'Seleccione Fecha y hora' : 'Añade productos a tu cita' }}
           </h2>
         </div>
 
         <div v-if="paso === 1" class="agents-grid">
-          <div 
-            v-for="peluquero in store.state.peluqueros" 
-            :key="peluquero.id"
+          <div
+            v-for="item in store.state.grupoServicios"
+            :key="item.id"
             class="agent-card"
-            @click="seleccionarPeluquero(peluquero)"
+            @click="seleccionarPeluquero(item)"
           >
             <div class="agent-img">
-              <img :src="`/uploads/avatares/${peluquero.avatar}`" :alt="peluquero.nombre">
+              <img :src="`/uploads/avatares/${item.peluquero_avatar}`" :alt="item.peluquero_nombre">
             </div>
             <div class="agent-info">
-              <span>{{ peluquero.nombre }}</span>
+              <span>{{ item.peluquero_nombre }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- PASO 3: PRODUCTOS ADICIONALES -->
+        <div v-else-if="paso === 3" class="step-productos">
+          <p class="productos-intro">
+            ¿Quieres llevarte algo más? Reserva ahora tus productos y los pagas en el local el día de tu cita.
+          </p>
+
+          <div class="productos-grid">
+            <div
+              v-for="p in sugeridos"
+              :key="p.id"
+              class="producto-card"
+              :class="{ 'producto-elegido': cantidadDe(p.id) > 0 }"
+            >
+              <div class="producto-img">
+                <img v-if="p.imagen" :src="`/uploads/productos/${p.imagen}`" :alt="p.nombre">
+                <i v-else class="fas fa-shopping-bag"></i>
+                <span v-if="p.relacionado" class="producto-badge">Para tu servicio</span>
+              </div>
+
+              <div class="producto-info">
+                <h4>{{ p.nombre }}</h4>
+                <p v-if="p.descripcion" class="producto-desc">{{ p.descripcion }}</p>
+                <div class="producto-precios">
+                  <span class="producto-precio">{{ precioFormateado(p.precio) }}€</span>
+                  <span v-if="ahorroDe(p) > 0" class="producto-precio-web">{{ precioFormateado(p.precio_web) }}€</span>
+                </div>
+                <span v-if="ahorroDe(p) > 0" class="producto-ahorro">
+                  Ahorras {{ precioFormateado(ahorroDe(p)) }}€ con tu cita
+                </span>
+                <span v-if="p.disponible !== null && Number(p.disponible) <= 3" class="producto-quedan">
+                  ¡Quedan {{ p.disponible }}!
+                </span>
+              </div>
+
+              <div class="cantidad-control">
+                <button v-if="cantidadDe(p.id) === 0" class="btn-anadir" @click="cambiarCantidad(p, 1)">
+                  <i class="fas fa-plus"></i> Añadir
+                </button>
+                <template v-else>
+                  <button class="btn-cant" @click="cambiarCantidad(p, -1)" aria-label="Quitar uno">−</button>
+                  <span class="cant-valor">{{ cantidadDe(p.id) }}</span>
+                  <button
+                    class="btn-cant"
+                    :disabled="cantidadDe(p.id) >= maximoDe(p)"
+                    @click="cambiarCantidad(p, 1)"
+                    aria-label="Añadir uno más"
+                  >+</button>
+                </template>
+              </div>
             </div>
           </div>
         </div>
@@ -132,27 +185,33 @@
 
             <div class="price-breakdown">
               <div class="price-row">
-                <span>Subtotal</span>
-                <span>{{ parseFloat(store.state.servicioSeleccionado?.precio).toFixed(2) }}€</span>
+                <span>{{ lineasCarrito.length ? 'Servicio' : 'Subtotal' }}</span>
+                <span>{{ precioServicio.toFixed(2) }}€</span>
+              </div>
+              <div v-for="l in lineasCarrito" :key="l.id" class="price-row">
+                <span>{{ l.nombre }} × {{ l.cantidad }}</span>
+                <span>{{ l.subtotal.toFixed(2) }}€</span>
               </div>
               <div class="price-row total">
                 <span>Total</span>
-                <span>{{ parseFloat(store.state.servicioSeleccionado?.precio).toFixed(2) }}€</span>
+                <span>{{ totalGeneral.toFixed(2) }}€</span>
               </div>
+              <p v-if="lineasCarrito.length" class="nota-pago">Los productos se pagan en el local.</p>
             </div>
           </div>
 
           <div class="summary-footer">
-            <button 
-              v-if="paso === 2 && horaSeleccionada" 
+            <button
+              v-if="(paso === 2 && horaSeleccionada) || paso === 3"
               class="btn-confirmar"
-              @click="confirmarReserva"
-              :disabled="enviandoReserva" 
-              :class="{ 'is-loading': enviandoReserva }"
+              @click="accionPrincipal"
+              :disabled="enviandoReserva || cargandoSugeridos"
+              :class="{ 'is-loading': enviandoReserva || cargandoSugeridos }"
             >
-              <span v-if="!enviandoReserva">Confirmar Reserva</span>
+              <span v-if="cargandoSugeridos">Cargando...</span>
+              <span v-else-if="!enviandoReserva">{{ textoBotonPrincipal }}</span>
               <span v-else>Procesando...</span>
-              <i v-if="!enviandoReserva" class="fas fa-chevron-right"></i>
+              <i v-if="!enviandoReserva && !cargandoSugeridos" class="fas fa-chevron-right"></i>
               <i v-else class="fas fa-spinner fa-spin"></i> <!-- Icono de carga -->
             </button>
             <p v-else class="hint-text">Complete los datos para confirmar</p>
@@ -203,7 +262,109 @@ const cargarExcepciones = async () => {
   }
 };
 
+// ── Productos adicionales (paso 3) ──────────────────────────────────────────
+const MAX_POR_PRODUCTO = 5;
+const productos = ref([]);          // catálogo disponible: solo sirve para saber si hay algo que ofrecer
+const sugeridos = ref([]);          // los (máx. 4) que se le muestran a este cliente en el paso 3
+const sugeridosCargados = ref(false);
+const cargandoSugeridos = ref(false);
+const carrito = ref({});            // { [producto_id]: cantidad }
+
+const cargarProductos = async () => {
+  try {
+    const res = await fetch('/backend/api/get_productos.php');
+    const data = await res.json();
+    productos.value = Array.isArray(data) ? data : [];
+  } catch (error) {
+    console.error("Error cargando productos:", error);
+    productos.value = [];
+  }
+};
+
+// Pide al servidor qué productos ofrecer según el servicio elegido y lo que ya se le ha
+// ofrecido a este cliente. Se llama una sola vez por reserva: así lo que ve no cambia al ir
+// y volver entre pasos, y cada ofrecimiento se apunta una única vez.
+const cargarSugeridos = async () => {
+  if (sugeridosCargados.value) return;
+  cargandoSugeridos.value = true;
+  try {
+    const userId = store.state.userId || localStorage.getItem('userId') || '';
+    const servicioId = store.state.servicioSeleccionado?.id;
+    const res = await fetch(`/backend/api/get_productos_sugeridos.php?servicio_id=${servicioId}&user_id=${userId}`);
+    const data = await res.json();
+    sugeridos.value = Array.isArray(data) ? data : [];
+    sugeridosCargados.value = true;
+  } catch (error) {
+    // Si falla, la reserva sigue sin productos: nunca bloquea al cliente
+    console.error("Error cargando productos sugeridos:", error);
+    sugeridos.value = [];
+  } finally {
+    cargandoSugeridos.value = false;
+  }
+};
+
+const hayProductos = computed(() => productos.value.length > 0);
+const cantidadDe = (id) => carrito.value[id] || 0;
+const maximoDe = (p) => Math.min(MAX_POR_PRODUCTO, p.disponible === null ? MAX_POR_PRODUCTO : Number(p.disponible));
+const precioFormateado = (v) => Number(v).toFixed(2);
+
+// Lo que se ahorra frente al precio de la web (0 si no hay precio web o no es mayor)
+const ahorroDe = (p) => {
+  if (p.precio_web === null || p.precio_web === undefined || p.precio_web === '') return 0;
+  const dif = Number(p.precio_web) - Number(p.precio);
+  return dif > 0 ? dif : 0;
+};
+
+const cambiarCantidad = (p, delta) => {
+  const nueva = Math.max(0, Math.min(maximoDe(p), cantidadDe(p.id) + delta));
+  const copia = { ...carrito.value };
+  if (nueva === 0) delete copia[p.id];
+  else copia[p.id] = nueva;
+  carrito.value = copia;
+};
+
+const lineasCarrito = computed(() =>
+  sugeridos.value
+    .filter(p => cantidadDe(p.id) > 0)
+    .map(p => ({
+      id: p.id,
+      nombre: p.nombre,
+      cantidad: cantidadDe(p.id),
+      subtotal: cantidadDe(p.id) * Number(p.precio),
+    }))
+);
+
+const precioServicio = computed(() => parseFloat(store.state.servicioSeleccionado?.precio) || 0);
+const totalGeneral = computed(() => precioServicio.value + lineasCarrito.value.reduce((s, l) => s + l.subtotal, 0));
+
+// En el paso 2 el botón lleva a los productos (si hay); en el paso 3 confirma.
+const textoBotonPrincipal = computed(() => {
+  if (paso.value === 2 && hayProductos.value) return 'Continuar';
+  if (paso.value === 3) return lineasCarrito.value.length ? 'Confirmar con productos' : 'Confirmar sin productos';
+  return 'Confirmar Reserva';
+});
+
+const accionPrincipal = async () => {
+  if (paso.value === 2 && hayProductos.value) {
+    await cargarSugeridos();
+    if (sugeridos.value.length) {
+      paso.value = 3;
+      return;
+    }
+    // Nada que ofrecerle: se confirma directamente
+  }
+  confirmarReserva();
+};
+
 const volverAtras = () => {
+  // Desde los productos se vuelve a fecha y hora sin perder lo elegido
+  if (paso.value === 3) {
+    paso.value = 2;
+    return;
+  }
+  carrito.value = {};
+  sugeridos.value = [];              // otro peluquero = otro servicio = otras sugerencias
+  sugeridosCargados.value = false;
   paso.value = 1;
   peluqueroSeleccionado.value = null; // Limpia el peluquero
   diaSeleccionado.value = null;      // Limpia el día
@@ -372,10 +533,17 @@ const seleccionarDia = (dia) => {
   }
 };
 
-const seleccionarPeluquero = (peluquero) => {
-  peluqueroSeleccionado.value = peluquero;
+const seleccionarPeluquero = (item) => {
+  // `item` es la fila concreta de `servicios` de ESE peluquero (trae su
+  // propio precio/duración), así que fijamos también el servicio exacto.
+  store.state.servicioSeleccionado = item;
+  peluqueroSeleccionado.value = {
+    id: item.peluquero_id,
+    nombre: item.peluquero_nombre,
+    avatar: item.peluquero_avatar
+  };
   paso.value = 2; // Saltamos al calendario
-  cargarConfiguracionHorario(peluquero.id); // Horario propio de este peluquero
+  cargarConfiguracionHorario(item.peluquero_id); // Horario propio de este peluquero
 };
 
 const cerrar = () => {
@@ -412,9 +580,9 @@ const confirmarReserva = async () => {
       body: JSON.stringify({
         user_id: userId, // Usamos la variable local validada
         servicio_id: store.state.servicioSeleccionado.id,
-        peluquero_id: peluqueroSeleccionado.value.id,        
         fecha: fechaFormateada,
-        hora: horaLimpia
+        hora: horaLimpia,
+        productos: lineasCarrito.value.map(l => ({ id: l.id, cantidad: l.cantidad }))
       })
     });
 
@@ -440,17 +608,12 @@ const confirmarReserva = async () => {
   }
 };
 
-onMounted(async () => {
+onMounted(() => {
   cargarExcepciones();
-  try {
-    const response = await fetch('/backend/api/get_peluqueros.php');
-    const data = await response.json();
-    store.setPeluqueros(data);
-  } catch (err) {
-    console.error('Error cargando peluqueros:', err);
-  } finally {
-    loading.value = false;
-  }
+  cargarProductos();
+  // Los peluqueros disponibles para este servicio ya vienen en
+  // store.state.grupoServicios (los puso abrirModal al pulsar "Reservar").
+  loading.value = false;
 });
 </script>
 
@@ -998,6 +1161,190 @@ margin-bottom: 1.5rem;
   .weekdays div {
     font-size: 0.8rem;
   }
+}
+
+/* --- PASO 3: PRODUCTOS --- */
+.productos-intro {
+  margin: 0 0 1.2rem;
+  color: #666;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.productos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 1rem;
+  padding-bottom: 1rem;
+}
+
+.producto-card {
+  display: flex;
+  flex-direction: column;
+  border: 2px solid #eee;
+  border-radius: 14px;
+  overflow: hidden;
+  background: white;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.producto-card.producto-elegido {
+  border-color: #e75480;
+  box-shadow: 0 6px 18px rgba(231, 84, 128, 0.15);
+}
+
+.producto-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: #e75480;
+  color: white;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 20px;
+  letter-spacing: 0.2px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+.producto-img {
+  position: relative;
+  height: 140px;
+  background: #fdf2f5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #e75480;
+  font-size: 2.2rem;
+}
+
+.producto-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.producto-info {
+  padding: 12px 14px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.producto-info h4 {
+  margin: 0;
+  font-size: 1rem;
+  color: #1a1a1a;
+}
+
+.producto-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #888;
+  line-height: 1.4;
+}
+
+.producto-precios {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.producto-precio {
+  font-weight: 800;
+  color: #e75480;
+  font-size: 1.05rem;
+}
+
+.producto-precio-web {
+  color: #999;
+  font-size: 0.85rem;
+  text-decoration: line-through;
+}
+
+.producto-ahorro {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #15803d;
+}
+
+.producto-quedan {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #d97706;
+}
+
+.cantidad-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 10px 14px 14px;
+}
+
+.btn-anadir {
+  width: 100%;
+  background: #fff0f5;
+  color: #e75480;
+  border: 1px solid #f9dbe5;
+  border-radius: 10px;
+  padding: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.btn-anadir:hover {
+  background: #e75480;
+  color: white;
+}
+
+.btn-cant {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid #e9ecef;
+  background: #f8f9fa;
+  font-size: 1.2rem;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.btn-cant:hover:not(:disabled) {
+  background: #e75480;
+  color: white;
+  border-color: #e75480;
+}
+
+.btn-cant:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cant-valor {
+  min-width: 24px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.1rem;
+}
+
+.nota-pago {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  color: #999;
+  text-align: right;
+}
+
+@media (max-width: 480px) {
+  .productos-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.7rem;
+  }
+
+  .producto-img { height: 110px; }
 }
 
 .btn-confirmar:disabled {

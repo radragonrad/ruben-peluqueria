@@ -7,6 +7,7 @@ import LoginView from '../views/LoginView.vue';
 import InicioView from '../components/InicioSection.vue';
 import ServiciosView from '../components/ServicesSection.vue';
 import MisReservas from '../components/MisReservas.vue';
+import TiendaView from '../views/TiendaView.vue';
 import AdminDashboard from '../views/AdminDashboard.vue'; // 2. Crea esta vista
 import AvisoLegal from '../views/AvisoLegal.vue'; // 2. Crea esta vista
 import Privacidad from '../views/Privacidad.vue'; // 2. Crea esta vista
@@ -58,6 +59,13 @@ const routes = [
     meta: {
       title: 'Servicios de Peluquería y Barbería | Essencia Barber Study',
       description: 'Cortes degradados, arreglo de barba, coloración y más. Consulta todos nuestros servicios y reserva tu cita online en Villanueva del Ariscal.'
+    }
+  },
+  {
+    path: '/tienda', component: TiendaView,
+    meta: {
+      title: 'Tienda de Productos de Barbería | Essencia Barber Study',
+      description: 'Reserva online productos para el cabello y la barba y recógelos y págalos en nuestra tienda de Villanueva del Ariscal.'
     }
   },
   {

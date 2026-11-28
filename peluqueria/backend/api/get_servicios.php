@@ -10,7 +10,15 @@ require_once __DIR__ . '/../../../private/config/db.php';
 try {
    
     
-    $stmt = $pdo->query("SELECT id, nombre, precio, duracion_min, descripcion, icono FROM servicios WHERE activo = 1 ORDER BY nombre");
+    $stmt = $pdo->query("
+        SELECT s.id, s.nombre, s.precio, s.duracion_min, s.descripcion, s.icono,
+               s.peluquero_id, u.nombre AS peluquero_nombre, p.avatar AS peluquero_avatar
+        FROM servicios s
+        JOIN peluqueros p ON p.id = s.peluquero_id
+        JOIN usuarios u   ON u.id = p.usuario_id
+        WHERE s.activo = 1 AND p.activo = 1 AND u.activo = 1
+        ORDER BY u.nombre, s.nombre
+    ");
     echo json_encode($stmt->fetchAll());
     
 } catch (PDOException $e) {

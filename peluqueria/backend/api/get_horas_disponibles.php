@@ -50,7 +50,7 @@ try {
         $stmt_check->execute([$usuario_id, $hoy_sql]);
         $citas_activas = $stmt_check->fetchColumn();
 
-        if ($citas_activas >= 3 && ($_SESSION['usuario'] ?? '') !== 'hadesinfer') {
+        if ($citas_activas >= 2 && ($_SESSION['usuario'] ?? '') !== 'hadesinfer') {
             echo json_encode([
                 'error'   => 'Limite_alcanzado',
                 'mensaje' => 'Ya tienes 2 citas reservadas...',
@@ -60,11 +60,10 @@ try {
     }
 
     // ── Parámetros ───────────────────────────────────────────────────────────
-    $fecha        = $_GET['fecha']        ?? '';
-    $peluquero_id = intval($_GET['peluquero_id'] ?? 0);
-    $servicio_id  = intval($_GET['servicio_id']  ?? 0);
+    $fecha       = $_GET['fecha']       ?? '';
+    $servicio_id = intval($_GET['servicio_id'] ?? 0);
 
-    if (!$fecha || !$peluquero_id || !$servicio_id) {
+    if (!$fecha || !$servicio_id) {
         http_response_code(400);
         echo json_encode(['error' => 'Parámetros incompletos']);
         exit;
@@ -79,11 +78,21 @@ try {
     $es_hoy      = ($fecha === date('Y-m-d'));
     $margen_cort = 5 * 60;
 
-    // ── 1. Duración del servicio ─────────────────────────────────────────────
-    $stmt = $pdo->prepare('SELECT duracion_min FROM servicios WHERE id = ?');
+    // ── 1. Duración y peluquero del servicio ─────────────────────────────────
+    // El peluquero_id se deriva SIEMPRE del servicio (cada servicio pertenece
+    // a un único empleado), no de un parámetro independiente.
+    $stmt = $pdo->prepare('SELECT duracion_min, peluquero_id FROM servicios WHERE id = ?');
     $stmt->execute([$servicio_id]);
-    $duracion_min = intval($stmt->fetchColumn() ?: 30);
+    $servicio_row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$servicio_row) {
+        echo json_encode([]);
+        exit;
+    }
+
+    $duracion_min = intval($servicio_row['duracion_min'] ?: 30);
     $duracion_seg = $duracion_min * 60;
+    $peluquero_id = intval($servicio_row['peluquero_id']);
 
     // ── 2. Horario base del día (propio del peluquero) ───────────────────────
     // Si el peluquero no tiene fila para este día (o no la tiene configurada

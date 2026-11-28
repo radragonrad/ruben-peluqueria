@@ -8,7 +8,7 @@
         <span class="current">Servicios</span>
         </div>
         <div class="title-container">
-        <h1>Catálogo de Servicios</h1>
+        <h1>Catálogo de {{ peluqueroActivo?.nombre ?? 'Servicios' }}</h1>
         <span class="badge-count">{{ serviciosFiltrados.length }} servicios encontrados</span>
         </div>
     </div>
@@ -25,13 +25,18 @@
             <option value="0">Desactivados</option>
         </select>
         </div>
-        
-        <button @click="abrirFormulario()" class="btn-nuevo">
+
+        <button @click="abrirFormulario()" class="btn-nuevo" :disabled="!peluqueroActivo">
         <i class="fas fa-plus-circle"></i> Añadir Nuevo
         </button>
     </div>
     </header>
 
+    <div v-if="!peluqueroActivo" class="aviso-sin-peluquero">
+      Selecciona un peluquero en el menú lateral para ver y gestionar su catálogo de servicios.
+    </div>
+
+    <template v-else>
     <div v-if="mostrarForm" class="form-card">
       <h3>{{ servicioEdit.id ? 'Editar Servicio' : 'Nuevo Servicio' }}</h3>
       <div class="form-grid">
@@ -39,12 +44,12 @@
         <input type="number" v-model="servicioEdit.precio" placeholder="Precio (€)">
         <input type="number" v-model="servicioEdit.duracion_min" placeholder="Duración (min)">
         <textarea v-model="servicioEdit.descripcion" placeholder="Descripción breve del servicio..." rows="2"></textarea>
-        
+
         <div class="icon-selector-container">
           <label>Selecciona un Icono:</label>
           <div class="icon-grid">
-            <div 
-              v-for="icon in listaIconos" 
+            <div
+              v-for="icon in listaIconos"
               :key="icon"
               class="icon-option"
               :class="{ selected: servicioEdit.icono === icon }"
@@ -70,8 +75,8 @@
             <th>ID</th>
             <th>Servicio</th>
             <th>Precio</th>
-            <th>Duración</th>            
-            <th>Estado</th> 
+            <th>Duración</th>
+            <th>Estado</th>
             <th>Acciones</th>
           </tr>
         </thead>
@@ -106,11 +111,14 @@
         <button :disabled="currentPage === totalPages" @click="currentPage++" class="btn-page">Siguiente</button>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, inject, watch } from 'vue';
+
+const peluqueroActivo = inject('peluqueroActivo', ref(null));
 
 const servicios = ref([]);
 const search = ref('');
@@ -121,7 +129,11 @@ const currentPage = ref(1);
 const itemsPerPage = 8;
 
 const cargarServicios = async () => {
-  const res = await fetch('/backend/api/gestion_servicios.php', { credentials: 'include' });
+  if (!peluqueroActivo.value?.id) {
+    servicios.value = [];
+    return;
+  }
+  const res = await fetch(`/backend/api/gestion_servicios.php?peluquero_id=${peluqueroActivo.value.id}`, { credentials: 'include' });
   servicios.value = await res.json();
 };
 
@@ -152,7 +164,7 @@ const abrirFormulario = (servicio = null) => {
   if (servicio) {
     servicioEdit.value = { ...servicio };
   } else {
-    servicioEdit.value = { nombre: '', descripcion: '', precio: '', duracion_min: '', icono: 'corte.svg', activo: 1 };
+    servicioEdit.value = { nombre: '', descripcion: '', precio: '', duracion_min: '', icono: 'corte.svg', activo: 1, peluquero_id: peluqueroActivo.value?.id ?? null };
   }
   mostrarForm.value = true;
 };
@@ -161,7 +173,7 @@ const guardarServicio = async () => {
   await fetch('/backend/api/gestion_servicios.php', {
     method: 'POST',
     credentials: 'include',
-    body: JSON.stringify(servicioEdit.value)
+    body: JSON.stringify({ ...servicioEdit.value, peluquero_id: peluqueroActivo.value?.id })
   });
   mostrarForm.value = false;
   cargarServicios();
@@ -179,6 +191,12 @@ const toggleEstado = async (servicio) => {
     if (data.success) servicio.activo = nuevoEstado;
   } catch (e) { console.error(e); }
 };
+
+watch(() => peluqueroActivo.value?.id, () => {
+  mostrarForm.value = false;
+  currentPage.value = 1;
+  cargarServicios();
+});
 
 onMounted(cargarServicios);
 </script>
@@ -256,12 +274,28 @@ onMounted(cargarServicios);
   transform: translateY(-2px);
   box-shadow: 0 6px 20px rgba(231, 84, 128, 0.4);
 }
+.btn-nuevo:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
 .header-actions { display: flex; gap: 15px; align-items: center; }
 .filters { display: flex; gap: 10px; }
 .search-box { position: relative; }
 .search-box input { padding: 8px 10px 8px 30px; border: 1px solid #ddd; border-radius: 6px; }
 .search-box i { position: absolute; left: 10px; top: 10px; color: #999; }
 .status-select { padding: 8px; border-radius: 6px; border: 1px solid #ddd; }
+
+.aviso-sin-peluquero {
+  background: white;
+  border: 1px dashed #e2e8f0;
+  border-radius: 16px;
+  padding: 40px;
+  text-align: center;
+  color: #64748b;
+  font-weight: 600;
+}
 
 /* Tabla e Iconos */
 .table-card { background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); overflow: hidden; }

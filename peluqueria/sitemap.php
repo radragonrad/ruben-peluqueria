@@ -10,6 +10,7 @@ $paginas = [
     'https://rgutierrezhairstudio.com/' => '1.0',
     'https://rgutierrezhairstudio.com/servicios' => '0.9',
     'https://rgutierrezhairstudio.com/contacto' => '0.9',
+    'https://rgutierrezhairstudio.com/tienda' => '0.8',
     'https://rgutierrezhairstudio.com/galeria' => '0.7',
     'https://rgutierrezhairstudio.com/sobrenostros' => '0.7',
     'https://rgutierrezhairstudio.com/login' => '0.5',

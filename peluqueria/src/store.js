@@ -9,6 +9,7 @@ const state = reactive({
   peluqueros: [],
   modalAbierto: false,
   servicioSeleccionado: null,
+  grupoServicios: [], // Variantes del mismo servicio (uno por peluquero que lo ofrece)
   peluqueroSeleccionado: null,
   fechaSeleccionada: null,
   horaSeleccionada: null
@@ -16,8 +17,14 @@ const state = reactive({
 
 export const useStore = () => {
 
-  const abrirModal = (servicio) => {
-    state.servicioSeleccionado = servicio;
+  // grupo = todas las filas de `servicios` que comparten nombre (una por
+  // cada peluquero que ofrece ese servicio). Se preselecciona la primera
+  // (para mostrar nombre/precio de referencia) hasta que el usuario elija
+  // peluquero en el paso 1 del modal.
+  const abrirModal = (grupo) => {
+    const lista = Array.isArray(grupo) ? grupo : [grupo];
+    state.grupoServicios = lista;
+    state.servicioSeleccionado = lista[0] ?? null;
     state.modalAbierto = true;
   };
 
@@ -28,6 +35,7 @@ export const useStore = () => {
     localStorage.removeItem('userId');
     localStorage.removeItem('emailUsuario');
     localStorage.removeItem('usuarioLogueado');
+    localStorage.removeItem('user_session');   // main.js restaura el login desde aquí al recargar
   };
 
   const cerrarModal = () => {

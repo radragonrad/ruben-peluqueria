@@ -18,6 +18,7 @@
         <li><router-link to="/inicio">Inicio</router-link></li>
         <li><router-link to="/sobrenostros">Nosotros</router-link></li>
         <li><router-link to="/servicios">Servicios</router-link></li>
+        <li><router-link to="/tienda">Tienda</router-link></li>
         <li><router-link to="/galeria">Galería</router-link></li>
         <li><router-link to="/contacto">Contacto</router-link></li>
         <li class="auth-item"><AuthStatus /></li>

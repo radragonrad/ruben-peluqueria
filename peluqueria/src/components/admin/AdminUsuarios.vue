@@ -9,7 +9,7 @@
         </div>
         <div class="title-container">
           <h1>Gestión de Clientes y Staff</h1>
-          <span class="badge-count">{{ usuariosFiltrados.length }} registrados</span>
+          <span class="badge-count">{{ usuariosFiltrados.length }} {{ verEliminados ? 'eliminados' : 'registrados' }}</span>
         </div>
       </div>
 
@@ -25,9 +25,13 @@
             <option value="empleado">Staff / Empleados</option>
             <option value="admin">Administradores</option>
           </select>
+          <select v-model="vista" class="status-select" @change="cambiarVista">
+            <option value="activos">Usuarios</option>
+            <option value="eliminados">Eliminados</option>
+          </select>
         </div>
-        
-        <button @click="abrirNuevoUsuario()" class="btn-nuevo">
+
+        <button v-if="!verEliminados" @click="abrirNuevoUsuario()" class="btn-nuevo">
           <i class="fas fa-user-plus"></i> Añadir Nuevo
         </button>
       </div>
@@ -164,13 +168,24 @@
               </div>
             </td>
             <td data-label="Estado">
-              <label class="switch">
+              <span v-if="verEliminados" class="fecha-eliminado">
+                Eliminado el {{ formatFecha(u.fecha_eliminacion) }}
+              </span>
+              <label v-else class="switch">
                 <input type="checkbox" :checked="u.activo == 1" @change="toggleActivo(u)">
                 <span class="slider"></span>
               </label>
             </td>
             <td data-label="Acciones" class="actions text-right">
-              <button @click="editarUsuario(u)" class="btn-icon edit"><i class="fas fa-edit"></i></button>
+              <template v-if="verEliminados">
+                <button @click="restaurarUsuario(u)" class="btn-restaurar" title="Reactivar usuario">
+                  <i class="fas fa-undo"></i> Reactivar
+                </button>
+              </template>
+              <template v-else>
+                <button @click="editarUsuario(u)" class="btn-icon edit"><i class="fas fa-edit"></i></button>
+                <button @click="abrirModalBorrar(u)" class="btn-icon delete" title="Eliminar usuario"><i class="fas fa-trash"></i></button>
+              </template>
             </td>
           </tr>
         </tbody>
@@ -180,6 +195,27 @@
         <button :disabled="currentPage === 1" @click="currentPage--" class="btn-page">Anterior</button>
         <span class="page-info">Página {{ currentPage }} de {{ totalPages }}</span>
         <button :disabled="currentPage === totalPages" @click="currentPage++" class="btn-page">Siguiente</button>
+      </div>
+    </div>
+
+    <div v-if="modalBorrar.abierto" class="modal-overlay">
+      <div class="confirm-modal">
+        <div class="modal-icon-warning">
+          <i class="fas fa-exclamation-triangle"></i>
+        </div>
+        <h3>¿Eliminar usuario?</h3>
+        <p>
+          Estás a punto de eliminar a <strong>"{{ modalBorrar.nombre }}"</strong>.
+          Dejará de aparecer en el panel y no podrá acceder al sistema.
+        </p>
+        <div class="modal-actions-confirm">
+          <button @click="modalBorrar.abierto = false" class="btn-cancel-modal">
+            No, mantener
+          </button>
+          <button @click="confirmarBorrado" class="btn-confirm-delete">
+            Sí, eliminar
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -197,10 +233,49 @@ const currentPage = ref(1);
 const itemsPerPage = 8;
 const form = ref({ rol: 'usuario', activo: 1, etiquetas: [] });
 const selectedFile = ref(null);
+const modalBorrar = ref({ abierto: false, id: null, nombre: '' });
+
+const vista = ref('activos'); // 'activos' | 'eliminados'
+const verEliminados = computed(() => vista.value === 'eliminados');
 
 const cargarUsuarios = async () => {
-  const res = await fetch('/backend/api/gestion_usuarios.php', { credentials: 'include' });
+  const url = '/backend/api/gestion_usuarios.php' + (verEliminados.value ? '?eliminados=1' : '');
+  const res = await fetch(url, { credentials: 'include' });
   usuarios.value = await res.json();
+};
+
+const cambiarVista = async () => {
+  currentPage.value = 1;
+  mostrarForm.value = false;
+  usuarios.value = [];
+  await cargarUsuarios();
+};
+
+const formatFecha = (f) => {
+  if (!f) return '—';
+  return new Date(f.replace(' ', 'T')).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+// Deshace el borrado lógico: el usuario vuelve a la lista y queda activo
+const restaurarUsuario = async (u) => {
+  const formData = new FormData();
+  formData.append('accion', 'restaurar');
+  formData.append('id', u.id);
+
+  try {
+    const res = await fetch('/backend/api/gestion_usuarios.php', {
+      method: 'POST',
+      credentials: 'include',
+      body: formData
+    });
+    const data = await res.json();
+    if (!res.ok || data.success === false) throw new Error(data.error || 'Error al reactivar');
+    await cargarUsuarios();
+    if (currentPage.value > totalPages.value) currentPage.value = Math.max(1, totalPages.value);
+  } catch (e) {
+    console.error(e);
+    alert(e.message || 'No se ha podido reactivar el usuario.');
+  }
 };
 
 const cargarMaestroEtiquetas = async () => {
@@ -289,6 +364,37 @@ const toggleActivo = async (u) => {
         console.error(e);
         alert('No se ha podido cambiar el estado del usuario.');
     }
+};
+
+// Borrado lógico: el backend oculta al usuario, no borra la fila
+const abrirModalBorrar = (u) => {
+  modalBorrar.value = { abierto: true, id: u.id, nombre: u.nombre };
+};
+
+const confirmarBorrado = async () => {
+  const { id } = modalBorrar.value;
+  if (!id) return;
+
+  const formData = new FormData();
+  formData.append('accion', 'eliminar');
+  formData.append('id', id);
+
+  try {
+    const res = await fetch('/backend/api/gestion_usuarios.php', {
+      method: 'POST',
+      credentials: 'include',
+      body: formData
+    });
+    const data = await res.json();
+    if (!res.ok || data.success === false) throw new Error(data.error || 'Error al eliminar');
+    modalBorrar.value.abierto = false;
+    if (form.value.id === id) mostrarForm.value = false;
+    await cargarUsuarios();
+    if (currentPage.value > totalPages.value) currentPage.value = Math.max(1, totalPages.value);
+  } catch (e) {
+    console.error(e);
+    alert(e.message || 'No se ha podido eliminar el usuario.');
+  }
 };
 
 const guardarUsuario = async () => {
@@ -402,6 +508,11 @@ onMounted(() => {
 .text-wrapper { display: flex; flex-direction: column; }
 .service-name { font-weight: 700; color: #2c3e50; }
 .service-desc { font-size: 0.75rem; color: #94a3b8; }
+.fecha-eliminado { font-size: 0.8rem; color: #94a3b8; white-space: nowrap; }
+.btn-restaurar { background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; border-radius: 8px; padding: 7px 14px; font-size: 0.85rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: 0.2s; }
+.btn-restaurar:hover { background: #dcfce7; }
+.btn-icon.delete { color: #e11d48; }
+.btn-icon.delete:hover { background: #fff1f2; }
 .pill-badge { padding: 4px 10px; border-radius: 20px; font-size: 0.65rem; font-weight: 700; }
 .pill-admin { background: #fff1f2; color: #e11d48; }
 .pill-empleado { background: #eff6ff; color: #2563eb; }
@@ -593,6 +704,37 @@ input:checked + .slider:before { transform: translateX(20px); }
   font-weight: 700;
   cursor: pointer;
 }
+
+/* --- MODAL CONFIRMAR BORRADO --- */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(60, 64, 67, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3000;
+}
+
+.confirm-modal {
+  background: white;
+  padding: 30px;
+  border-radius: 24px;
+  width: 90%;
+  max-width: 400px;
+  text-align: center;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+}
+
+.modal-icon-warning { font-size: 3rem; color: #f59e0b; margin-bottom: 15px; }
+.confirm-modal h3 { font-size: 1.4rem; color: #1e293b; margin-bottom: 10px; border: none; padding-left: 0; }
+.confirm-modal p { color: #64748b; line-height: 1.5; margin-bottom: 25px; }
+.modal-actions-confirm { display: flex; gap: 12px; }
+
+.btn-confirm-delete { flex: 1; padding: 12px; background: #ef4444; color: white; border: none; border-radius: 12px; font-weight: 700; cursor: pointer; transition: 0.2s; }
+.btn-confirm-delete:hover { background: #dc2626; }
+.btn-cancel-modal { flex: 1; padding: 12px; background: #f1f5f9; color: #475569; border: none; border-radius: 12px; font-weight: 700; cursor: pointer; }
+.btn-cancel-modal:hover { background: #e2e8f0; }
 
 /* Transiciones de Vue */
 .fade-enter-active, .fade-leave-active { transition: opacity 0.3s; }

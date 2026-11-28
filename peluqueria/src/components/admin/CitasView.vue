@@ -106,9 +106,9 @@
             :style="{ 
                 top: calcularTop(cita.inicio) + 'px', 
                 height: cita.duracion + 'px', 
-                backgroundColor: obtenerEstiloEstado(cita.estado, cita.servicio_id).bg,
-                color: obtenerEstiloEstado(cita.estado, cita.servicio_id).text,
-                borderLeftColor: obtenerEstiloEstado(cita.estado, cita.servicio_id).border
+                backgroundColor: obtenerEstiloEstado(cita.estado, cita.servicio_id, cita.servicio).bg,
+                color: obtenerEstiloEstado(cita.estado, cita.servicio_id, cita.servicio).text,
+                borderLeftColor: obtenerEstiloEstado(cita.estado, cita.servicio_id, cita.servicio).border
             }"
             @click="abrirDetalles(cita)">
           
@@ -170,7 +170,7 @@
             
             <div v-if="!editandoAnulacion && !editandoPago && !editandoCita" class="fade-in">
               <div class="detail-row main-title">
-                <div class="color-box" :style="{ backgroundColor: obtenerColorServicio(citaSeleccionada.servicio_id) }"></div>
+                <div class="color-box" :style="{ backgroundColor: obtenerColorServicio(citaSeleccionada.servicio_id, citaSeleccionada.servicio) }"></div>
                 <div>
                   <h3>Cita para {{ citaSeleccionada.cliente }}</h3>              
                   <p class="detail-subtitle">
@@ -192,6 +192,22 @@
                 <div class="servicio-precio-container">
                   <span>{{ citaSeleccionada.servicio }}</span>
                   <span class="cita-precio-tag">{{ citaSeleccionada.precio }}€</span>
+                </div>
+              </div>
+
+              <div v-if="citaSeleccionada.productos" class="detail-row">
+                <span class="material-icons info-icon">shopping_bag</span>
+                <div class="servicio-precio-container">
+                  <span>{{ citaSeleccionada.productos }}</span>
+                  <span class="cita-precio-tag">{{ citaSeleccionada.productos_total.toFixed(2) }}€</span>
+                </div>
+              </div>
+
+              <div v-if="citaSeleccionada.productos" class="detail-row">
+                <span class="material-icons info-icon">payments</span>
+                <div class="servicio-precio-container">
+                  <strong>Total a cobrar</strong>
+                  <span class="cita-precio-tag total-cobro-tag">{{ totalACobrar(citaSeleccionada) }}€</span>
                 </div>
               </div>
 
@@ -222,6 +238,10 @@
             <div v-else-if="editandoPago" class="modal-pago-interna fade-in">
               <h2 class="titulo-pago-mini">Finalizar Cita</h2>
               <p class="cliente-pago-nombre-mini">{{ citaSeleccionada.cliente }}</p>
+              <p v-if="citaSeleccionada.productos" class="total-cobro-mini">
+                Total a cobrar: <strong>{{ totalACobrar(citaSeleccionada) }}€</strong>
+                <small>(servicio + productos)</small>
+              </p>
 
               <div class="grid-metodos-pago-horizontal">
                 <div 
@@ -240,23 +260,39 @@
                 </div>
               </div>
 
-            <div v-if="metodoPagoSeleccionado !== 'Deuda'" class="promociones-section-mini fade-in">
+            <!-- Solo se muestran las promociones REALES activas del cliente; sin ninguna, no aparece la sección -->
+            <div v-if="metodoPagoSeleccionado !== 'Deuda' && promocionesDisponibles.length > 0" class="promociones-section-mini fade-in">
               <p class="promo-label-mini">PROMOCIONES DISPONIBLES</p>
-              
-              <div 
-                class="promo-card-mini" 
-                :class="{ 'promo-activa': promocionSeleccionada === '4x1' }"
-                @click="promocionSeleccionada = (promocionSeleccionada === '4x1' ? null : '4x1')"
-              >
-                <div class="promo-info-mini">
-                  <span class="material-icons">style</span>
-                  <span>4 x 1 (0/5 sellos)</span>
-                </div>
-                
-                <div class="custom-radio-display">
-                  <span class="material-icons">
-                    {{ promocionSeleccionada === '4x1' ? 'check_circle' : 'radio_button_unchecked' }}
-                  </span>
+
+              <div class="promos-lista-mini">
+                <div
+                  v-for="promo in promocionesDisponibles"
+                  :key="promo.id"
+                  class="promo-card-mini"
+                  :class="{ 'promo-activa': promocionSeleccionada === promo.id }"
+                  @click="promocionSeleccionada = (promocionSeleccionada === promo.id ? null : promo.id)"
+                >
+                  <div class="promo-info-mini">
+                    <span class="material-icons">{{ promo.tipo === 'VISITAS' ? 'style' : 'card_giftcard' }}</span>
+                    <div class="promo-textos-mini">
+                      <span>{{ promo.nombre }}</span>
+                      <small v-if="promo.tipo === 'VISITAS'">
+                        {{ Number(promo.mis_sellos) || 0 }}/{{ Number(promo.cupones_necesarios) || 0 }} sellos
+                      </small>
+                      <small v-else-if="promo.tipo === 'PORCENTAJE' && promo.valor_descuento">
+                        {{ Number(promo.valor_descuento) }}% de descuento
+                      </small>
+                      <small v-else-if="promo.tipo === 'ETIQUETA' && promo.nombre_etiqueta">
+                        Premio para «{{ promo.nombre_etiqueta }}»
+                      </small>
+                    </div>
+                  </div>
+
+                  <div class="custom-radio-display">
+                    <span class="material-icons">
+                      {{ promocionSeleccionada === promo.id ? 'check_circle' : 'radio_button_unchecked' }}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -301,7 +337,7 @@
 
             <div class="form-row-icon">
               <span class="material-icons icon-label">badge</span>
-              <select v-model="citaEditada.peluquero_id" class="select-calendar-peluquero" @change="cargarHorasEdicion">
+              <select v-model="citaEditada.peluquero_id" class="select-calendar-peluquero" disabled title="Se fija automáticamente según el servicio elegido">
                 <option :value="null" disabled>Seleccionar peluquero</option>
                 <option v-for="p in peluqueros" :key="p.id" :value="p.id">{{ p.nombre }}</option>
               </select>
@@ -311,7 +347,7 @@
               <span class="material-icons icon-label">content_cut</span>
               <select v-model="citaEditada.servicio_id" class="select-calendar" @change="cargarHorasEdicion">
                 <option :value="null" disabled>Seleccionar servicio</option>
-                <option v-for="s in servicios" :key="s.id" :value="s.id">{{ s.nombre }} ({{ s.precio }}€)</option>
+                <option v-for="s in serviciosDelPeluqueroActivo" :key="s.id" :value="s.id">{{ s.nombre }} ({{ s.precio }}€)</option>
               </select>
             </div>
 
@@ -331,6 +367,13 @@
                 </div>
               </div>
             </div>
+
+            <SelectorProductos
+              v-if="catalogoEdicion.length"
+              v-model="carritoEdicion"
+              :catalogo="catalogoEdicion"
+              :precio-servicio="precioServicioEdicion"
+            />
 
             <div class="acciones-editar">
               <button class="btn-confirmar" @click="guardarEdicion" :disabled="!citaEditada.hora || !citaEditada.servicio_id">
@@ -384,16 +427,18 @@
       <div class="form-row-icon">
         <span class="material-icons icon-label">badge</span>
         <div class="peluquero-selector-container">
-          <select 
-            v-model="nuevaCita.peluquero_id" 
+          <select
+            v-model="nuevaCita.peluquero_id"
             class="select-calendar-peluquero"
+            disabled
+            title="Se fija automáticamente según el servicio elegido"
           >
             <option :value="null" disabled>Seleccionar peluquero</option>
             <option v-for="p in peluqueros" :key="p.id" :value="p.id">
               {{ p.nombre }}
             </option>
           </select>
-        
+
           <div class="sesion-tag" v-if="peluqueroActivo">
             <span class="dot-active"></span>
             Activo: <strong>{{ peluqueroActivo?.nombre }}</strong>
@@ -405,7 +450,7 @@
         <span class="material-icons icon-label">content_cut</span>
         <select v-model="nuevaCita.servicio_id" class="select-calendar">
           <option :value="null" disabled>¿Qué servicio desea?</option>
-          <option v-for="s in servicios" :key="s.id" :value="s.id">            
+          <option v-for="s in serviciosDelPeluqueroActivo" :key="s.id" :value="s.id">
             {{ s.nombre }} ({{ s.precio }}€) {{s.duracion_min}}min
           </option>
         </select>
@@ -442,6 +487,13 @@
 
   </div>
 </div>
+      <SelectorProductos
+        v-if="catalogoProductos.length"
+        v-model="carritoNueva"
+        :catalogo="catalogoProductos"
+        :precio-servicio="precioServicioNueva"
+      />
+
       <div class="form-row-icon form-row-repetir">
         <span class="material-icons icon-label">repeat</span>
         <label class="label-repetir">
@@ -449,6 +501,9 @@
           Repetir semanalmente hasta fin de mes
         </label>
       </div>
+      <p v-if="repetirHastaFinMes && Object.keys(carritoNueva).length" class="nota-repetir-productos">
+        Los productos se añaden solo a la primera cita; las repeticiones semanales no los llevan.
+      </p>
 
     </div>
 
@@ -488,6 +543,7 @@
 <script setup>
 import { ref, reactive, onMounted, computed, watch, inject } from 'vue';
 import NuevoUsuarioModal from './NuevoUsuarioModal.vue';
+import SelectorProductos from './SelectorProductos.vue';
 
 // ── Toast global de notificación ──
 const toast = reactive({ visible: false, mensaje: '', tipo: 'exito' });
@@ -528,8 +584,15 @@ const mostrarListaClientes = ref(false);
 const peluqueroActivo = inject('peluqueroActivo', ref(null));
 const horasDisponibles = ref([]);
 const cargandoHoras = ref(false);
-const servicios = ref([]); // Servicios con sus precios
+const servicios = ref([]); // Servicios con sus precios (todos los peluqueros)
 const peluqueros = ref([]); // Lista completa de peluqueros por si quieres cambiarlo
+
+// Solo los servicios del peluquero seleccionado en el switcher del sidebar:
+// cada servicio pertenece a un único empleado, así que al agendar/editar una
+// cita solo tiene sentido ofrecer el catálogo de ese peluquero concreto.
+const serviciosDelPeluqueroActivo = computed(() =>
+  servicios.value.filter(s => s.peluquero_id == peluqueroActivo.value?.id)
+);
 const mostrarModalExito = ref(false);
 const filtroEstado = ref('PENDIENTE');
 const mostrarModalUsuario = ref(false);
@@ -562,6 +625,49 @@ const opcionesEstado = [
 
 const repetirHastaFinMes = ref(false);
 
+// ── Productos que se reservan con la cita ──
+const catalogoProductos = ref([]);   // activos y con unidades libres (get_productos.php)
+const carritoNueva = ref({});        // { producto_id: cantidad } al crear una cita
+const carritoEdicion = ref({});      // ídem al modificar una cita pendiente
+
+const cargarCatalogoProductos = async () => {
+  try {
+    const res = await fetch('/backend/api/get_productos.php');
+    const data = await res.json();
+    catalogoProductos.value = Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.error('Error cargando productos:', e);
+    catalogoProductos.value = [];
+  }
+};
+
+const lineasDe = (carrito) =>
+  Object.entries(carrito).map(([id, cantidad]) => ({ id: Number(id), cantidad }));
+
+const precioDeServicio = (servicioId) => {
+  const s = servicios.value.find(x => x.id == servicioId);
+  return s ? parseFloat(s.precio) || 0 : null;
+};
+const precioServicioNueva = computed(() => precioDeServicio(nuevaCita.value.servicio_id));
+const precioServicioEdicion = computed(() => precioDeServicio(citaEditada.value.servicio_id));
+
+// Al modificar: el catálogo incluye lo que la cita ya lleva aunque hoy esté desactivado o agotado,
+// con el precio con el que se reservó, para poder mantenerlo o quitarlo.
+const catalogoEdicion = computed(() => {
+  const lineas = citaSeleccionada.value?.productos_lineas || [];
+  const lista = catalogoProductos.value.map(p => ({ ...p, cantidadActual: 0 }));
+  for (const l of lineas) {
+    const existente = lista.find(p => Number(p.id) === Number(l.producto_id));
+    if (existente) {
+      existente.cantidadActual = l.cantidad;
+      existente.precio = l.precio_unitario;
+    } else {
+      lista.push({ id: l.producto_id, nombre: l.nombre, precio: l.precio_unitario, disponible: 0, cantidadActual: l.cantidad });
+    }
+  }
+  return lista;
+});
+
 // Objeto para la nueva cita
 const nuevaCita = ref({
   cliente_id: null,
@@ -572,8 +678,8 @@ const nuevaCita = ref({
   estado: 'PENDIENTE'
 });
 
-const obtenerColorServicio = (servicio_id) => {
-  return COLORES_SERVICIO[servicio_id]?.border || '#1a73e8';
+const obtenerColorServicio = (servicio_id, servicio_nombre = '') => {
+  return COLORES_SERVICIO[claveColorServicio(servicio_id, servicio_nombre)]?.border || '#1a73e8';
 };
 
 const cargarHorasDisponibles = async () => {
@@ -674,6 +780,8 @@ const abrirModalNuevaCita = () => {
   };
   
   repetirHastaFinMes.value = false;
+  carritoNueva.value = {};
+  cargarCatalogoProductos();
   // Mostramos el modal
   mostrandoModalCrear.value = true;
 };
@@ -684,7 +792,9 @@ const clientes = ref([]); // Lista de usuarios registrados
 
 const cargarServicios = async () => {
   try {
-    const response = await fetch('/backend/api/gestion_servicios.php');
+    // Catálogo completo (todos los empleados): cada servicio trae su propio
+    // peluquero_id, que es quien realmente atenderá la cita.
+    const response = await fetch('/backend/api/get_servicios.php');
     const data = await response.json();
     
     // Verificamos si la respuesta es el array directamente o viene dentro de una propiedad
@@ -744,11 +854,12 @@ const crearReservaBackend = async () => {
 
   cargandoGuardado.value = true;
   try {
-    // Primera cita (la fecha seleccionada)
+    // Primera cita (la fecha seleccionada). Los productos se añaden solo a esta:
+    // en las repeticiones semanales no se vuelve a reservar el producto.
     const res = await fetch('/backend/api/guardar_reserva_admin.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(nuevaCita.value)
+      body: JSON.stringify({ ...nuevaCita.value, productos: lineasDe(carritoNueva.value) })
     });
     const data = await res.json();
 
@@ -803,10 +914,28 @@ watch(metodoPagoSeleccionado, (nuevoMetodo) => {
   }
 });
 
+// Promociones activas del cliente de la cita que se está cobrando (con sus sellos reales)
+const promocionesDisponibles = ref([]);
+
+const cargarPromocionesCliente = async (clienteId) => {
+  promocionesDisponibles.value = [];
+  promocionSeleccionada.value = null;
+  if (!clienteId) return;
+  try {
+    const res = await fetch(`/backend/api/get_cupones_pago.php?user_id=${clienteId}`);
+    const data = await res.json();
+    promocionesDisponibles.value = Array.isArray(data.promociones) ? data.promociones : [];
+  } catch (e) {
+    console.error('Error cargando promociones del cliente:', e);
+    promocionesDisponibles.value = [];
+  }
+};
+
 // Función para cambiar a la vista de pago
 const prepararPago = () => {
   editandoPago.value = true;
   metodoPagoSeleccionado.value = 'Efectivo'; // Por defecto
+  cargarPromocionesCliente(citaSeleccionada.value.cliente_id);
 };
 
 const cancelarPago = () => {
@@ -832,6 +961,14 @@ const finalizarCitaConPago = async () => {
     estado: 'COMPLETADA',
     metodo_pago: metodoPagoSeleccionado.value
   };
+
+  // Si se ha elegido una promoción real, el backend suma el sello (o canjea el premio) del cliente
+  const promo = promocionesDisponibles.value.find(p => p.id === promocionSeleccionada.value);
+  if (promo && metodoPagoSeleccionado.value !== 'Deuda') {
+    datosPago.user_id = citaSeleccionada.value.cliente_id;
+    datosPago.promocion_id = promo.id;
+    datosPago.tipo_promo = promo.tipo;
+  }
 
   try {
     // Reutilizamos tu función de enviar estado
@@ -961,6 +1098,11 @@ const prepararEdicion = () => {
     hora:         citaSeleccionada.value.inicio        ?? null,
   };
   horasEdicion.value = [];
+  // Productos que ya lleva la cita
+  carritoEdicion.value = Object.fromEntries(
+    (citaSeleccionada.value.productos_lineas || []).map(l => [l.producto_id, l.cantidad])
+  );
+  cargarCatalogoProductos();
   editandoCita.value = true;
   // Cargamos horas disponibles para los datos actuales
   cargarHorasEdicion();
@@ -1018,6 +1160,7 @@ const guardarEdicion = async () => {
         servicio_id,
         fecha,
         hora,
+        productos:    lineasDe(carritoEdicion.value),
       })
     });
     const data = await res.json();
@@ -1058,6 +1201,7 @@ const cerrarModal = () => {
   motivoAnulacion.value = '';
   metodoPagoSeleccionado.value = 'Efectivo';
   promocionSeleccionada.value = null;
+  promocionesDisponibles.value = [];
 };
 
 
@@ -1086,6 +1230,7 @@ const cargarCitas = async () => {
     citas.value = data.map(r => ({
       id: r.id,
       cliente: r.cliente_nombre,
+      cliente_id: r.user_id,            // ← para cargar las promociones del cliente al cobrar
       servicio: r.servicio_nombre,
       servicio_id: r.servicio_id,       // ← necesario para pre-rellenar edición
       peluquero: r.peluquero_nombre || 'Ruben gutierrez ibañez',
@@ -1096,6 +1241,9 @@ const cargarCitas = async () => {
       color: obtenerColorEstado(r.estado),
       cliente_telefono: r.cliente_telefono,
       precio: r.precio,
+      productos: r.productos_texto || '',
+      productos_total: Number(r.productos_total) || 0,
+      productos_lineas: r.productos_lineas || [],
       estado: r.estado,
       metodo_pago: r.metodo_pago,
     }));
@@ -1106,6 +1254,10 @@ const cargarCitas = async () => {
   }
 };
 
+
+// Servicio + productos reservados con la cita
+const totalACobrar = (cita) =>
+  ((parseFloat(cita.precio) || 0) + (cita.productos_total || 0)).toFixed(2);
 
 const calcularFin = (cita) => {
   const [h, m] = cita.inicio.split(':').map(Number);
@@ -1137,10 +1289,21 @@ const obtenerColorEstado = (estado) => {
   }
 };
 
-const obtenerEstiloEstado = (estado, servicio_id = null) => {
+// Cada peluquero tiene su propio catálogo (ids distintos): el color sale del nombre del servicio
+const claveColorServicio = (servicio_id, servicio_nombre = '') => {
+  const n = String(servicio_nombre || '').toLowerCase();
+  if (n.includes('mecha')) return 4;
+  if (n.includes('barba') && n.includes('corte')) return 3;
+  if (n.includes('barba')) return 1;
+  if (n.includes('corte')) return 2;
+  return servicio_id;
+};
+
+const obtenerEstiloEstado = (estado, servicio_id = null, servicio_nombre = '') => {
   // Si está pendiente y tiene color de servicio asignado, úsalo
-  if (estado.toUpperCase() === 'PENDIENTE' && servicio_id && COLORES_SERVICIO[servicio_id]) {
-    return COLORES_SERVICIO[servicio_id];
+  const clave = claveColorServicio(servicio_id, servicio_nombre);
+  if (estado.toUpperCase() === 'PENDIENTE' && clave && COLORES_SERVICIO[clave]) {
+    return COLORES_SERVICIO[clave];
   }
   switch (estado.toUpperCase()) {
     case 'PENDIENTE':
@@ -1227,7 +1390,7 @@ const citasFiltradas = computed(() => {
     const coincideEstado = filtroEstado.value === 'TODAS' || cita.estado === filtroEstado.value;
     
     // B. Filtro por Texto — usamos los nombres correctos del mapeo: .cliente y .servicio
-    const textoBusqueda = (busquedaCliente.value || '').toLowerCase();
+    const textoBusqueda = (terminoBusqueda.value || '').toLowerCase();
     const nombre = (cita.cliente || '').toLowerCase();
     const servicio = (cita.servicio || '').toLowerCase();
 
@@ -1251,6 +1414,18 @@ const cerrarBuscadorConRetraso = () => {
     cerrarBuscador();
   }, 200);
 };
+
+// El peluquero de la cita se fija automáticamente según el servicio elegido
+// (cada servicio pertenece a un único empleado).
+watch(() => nuevaCita.value.servicio_id, (id) => {
+  const s = servicios.value.find(sv => sv.id === id);
+  if (s) nuevaCita.value.peluquero_id = s.peluquero_id;
+});
+
+watch(() => citaEditada.value.servicio_id, (id) => {
+  const s = servicios.value.find(sv => sv.id === id);
+  if (s) citaEditada.value.peluquero_id = s.peluquero_id;
+});
 
 watch(
   () => [nuevaCita.value.fecha, nuevaCita.value.servicio_id, nuevaCita.value.peluquero_id],
@@ -1515,6 +1690,25 @@ transition: background-color 0.3s ease;
   font-size: 13px;
   margin-left: 10px;
   border: 1px solid #dadce0;
+}
+
+.total-cobro-tag {
+  background-color: #fdf2f5;
+  color: #e75480;
+  border-color: #f9dbe5;
+}
+
+.total-cobro-mini {
+  margin: 0 0 12px;
+  text-align: center;
+  color: #444;
+  font-size: 14px;
+}
+
+.total-cobro-mini small {
+  display: block;
+  color: #999;
+  font-size: 11px;
 }
 
 .estado-container {
@@ -1894,6 +2088,24 @@ transition: background-color 0.3s ease;
   justify-content: space-between;
 }
 
+.promos-lista-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.promo-textos-mini {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.promo-textos-mini small {
+  font-weight: 500;
+  font-size: 11px;
+  color: #64748b;
+}
+
 .promo-info-mini {
   display: flex;
   align-items: center;
@@ -2232,6 +2444,12 @@ display: flex;
 .form-row-repetir {
   margin-top: 4px;
   margin-bottom: 4px;
+}
+
+.nota-repetir-productos {
+  margin: 0 0 8px 40px;
+  font-size: 12px;
+  color: #80868b;
 }
 
 .label-repetir {

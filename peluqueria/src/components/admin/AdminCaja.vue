@@ -16,8 +16,16 @@
       </div>
 
       <div class="header-actions">
-            <input type="date" v-model="fechaFiltroCustom" class="input-date">
-    <button v-if="fechaFiltroCustom" @click="fechaFiltroCustom = ''; periodoActual = 'hoy'" class="btn-clear">
+        <input
+          type="month"
+          v-model="mesFiltro"
+          class="input-date input-mes"
+          :class="{ 'filtro-activo': mesFiltro }"
+          title="Ver un mes completo"
+          placeholder="AAAA-MM"
+        >
+        <input type="date" v-model="fechaFiltroCustom" class="input-date">
+    <button v-if="fechaFiltroCustom || mesFiltro" @click="volverAHoy" class="btn-clear" title="Volver a hoy">
       <i class="fas fa-times"></i>
     </button>
         <button @click="abrirModalMovimiento('INGRESO')" class="btn-nuevo ingreso">
@@ -35,14 +43,18 @@
         <div class="stat-info">
           <span>Ingresos Totales</span>
           <h3>{{ totalIngresos }}€</h3>
-          <small>Ya cobrados</small>
+          <small>
+            Ya cobrados
+            <template v-if="ingresosProductos > 0"> · {{ ingresosProductos.toFixed(2) }}€ en productos</template>
+            <template v-if="ingresosTienda > 0"> · {{ ingresosTienda.toFixed(2) }}€ de la tienda</template>
+          </small>
         </div>
       </div>
 
       <div class="stat-card total-pendientes">
         <div class="stat-icon"><i class="fas fa-hourglass-half"></i></div>
         <div class="stat-info">
-          <span>Previsto Hoy</span>
+          <span>{{ etiquetaPrevisto }}</span>
           <h3>{{ ingresosPendientes.toFixed(2) }}€</h3>
           <small>Por finalizar</small>
         </div>
@@ -88,6 +100,7 @@
             <th>Concepto</th>
             <th>Categoría</th>
             <th>Método</th>
+            <th>Registrado por</th>
             <th>Importe</th>
             <th style="text-align: center;">Acciones</th>
           </tr>
@@ -101,6 +114,10 @@
               <i :class="obtenerIconoPago(m.metodo_pago)"></i>
               {{ m.metodo_pago }}
             </td>
+            <td data-label="Registrado por">
+              <span v-if="m.registrado_por" class="autor-tag"><i class="fas fa-user"></i> {{ m.registrado_por.trim() }}</span>
+              <span v-else class="autor-desconocido">—</span>
+            </td>
             <td class="importe-col" data-label="Importe" :class="m.tipo === 'GASTO' ? 'gasto' : 'ingreso'">
               {{ m.tipo === 'GASTO' ? '-' : '+' }}{{ m.importe }}€
             </td>
@@ -111,7 +128,7 @@
             </td>
           </tr>
           <tr v-if="movimientos.length === 0">
-            <td colspan="6" class="empty-state">No hay movimientos manuales registrados.</td>
+            <td colspan="7" class="empty-state">No hay movimientos manuales registrados.</td>
           </tr>
         </tbody>
       </table>
@@ -162,6 +179,8 @@ import { ref, onMounted, computed, watch } from 'vue';
 // Estados
 const movimientos = ref([]);
 const ingresosReservas = ref(0);
+const ingresosProductos = ref(0);
+const ingresosTienda = ref(0);        // pedidos de la tienda online ya recogidos y cobrados
 const ingresosManuales = ref(0);
 const gastosTotales = ref(0);
 const desglosePagos = ref({});
@@ -169,7 +188,21 @@ const periodoActual = ref('hoy');
 const cargando = ref(false);
 const mostrarModal = ref(false);
 const fechaFiltroCustom = ref('');
+const mesFiltro = ref('');            // 'YYYY-MM' de un mes concreto, o '' si no se usa
 const ingresosPendientes = ref(0);
+
+// «Previsto» solo tiene sentido hoy, esta semana o este mes; en otros periodos se deja genérico
+const etiquetaPrevisto = computed(() => {
+  if (mesFiltro.value) return 'Previsto del mes';
+  if (fechaFiltroCustom.value) return 'Previsto del día';
+  return ({ hoy: 'Previsto Hoy', semana: 'Previsto Semana', mes: 'Previsto Mes', mes_pasado: 'Previsto Mes' })[periodoActual.value] || 'Previsto';
+});
+
+const volverAHoy = () => {
+  fechaFiltroCustom.value = '';
+  mesFiltro.value = '';
+  periodoActual.value = 'hoy';
+};
 
 const nuevoMovimiento = ref({
   tipo: 'INGRESO',
@@ -182,7 +215,7 @@ const nuevoMovimiento = ref({
 
 const totalIngresos = computed(() => {
   // 1. Suma bruta (Reservas + Manuales)
-  const sumaBruta = parseFloat(ingresosReservas.value || 0) + parseFloat(ingresosManuales.value || 0);
+  const sumaBruta = parseFloat(ingresosReservas.value || 0) + parseFloat(ingresosProductos.value || 0) + parseFloat(ingresosTienda.value || 0) + parseFloat(ingresosManuales.value || 0);
   
   // 2. Buscamos la deuda para restarla de los ingresos que "ya han entrado"
   const deudaKey = Object.keys(desglosePagos.value).find(k => k.toLowerCase() === 'deuda');
@@ -215,6 +248,8 @@ const cargarDatosCaja = async () => {
     let url = `/backend/api/get_caja.php?`;
     if (fechaFiltroCustom.value) {
       url += `fecha=${fechaFiltroCustom.value}&periodo=dia_especifico`;
+    } else if (mesFiltro.value) {
+      url += `mes=${mesFiltro.value}&periodo=mes_custom`;
     } else {
       url += `periodo=${periodoActual.value}`;
     }
@@ -225,6 +260,8 @@ const cargarDatosCaja = async () => {
     // ASIGNACIONES CRÍTICAS:
     movimientos.value = data.movimientos || [];
     ingresosReservas.value = data.ingresos_reservas || 0;
+    ingresosProductos.value = Number(data.ingresos_productos) || 0;
+    ingresosTienda.value = Number(data.ingresos_tienda) || 0;
     ingresosManuales.value = data.ingresos_manuales || 0; // <--- Asegúrate de esta
     gastosTotales.value = data.gastos_totales || 0;     // <--- Y DE ESTA
     desglosePagos.value = data.desglose_pagos || {};
@@ -314,16 +351,29 @@ const formatearFecha = (f) => {
 
 
 
+// Los tres filtros (atajos, día y mes) son excluyentes: al elegir uno se limpian los otros
 watch(fechaFiltroCustom, (nuevaFecha) => {
   if (nuevaFecha) {
     periodoActual.value = ''; // Desactivamos botones Hoy/Semana/Mes
+    mesFiltro.value = '';
+    cargarDatosCaja();
+  }
+});
+
+watch(mesFiltro, (nuevoMes) => {
+  // Solo con un mes completo (AAAA-MM). Los navegadores sin selector de mes lo muestran como texto
+  // y el valor llega a medias mientras se escribe.
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(nuevoMes)) {
+    periodoActual.value = '';
+    fechaFiltroCustom.value = '';
     cargarDatosCaja();
   }
 });
 
 watch(periodoActual, (nuevo) => {
   if (nuevo) {
-    fechaFiltroCustom.value = ''; 
+    fechaFiltroCustom.value = '';
+    mesFiltro.value = '';
     cargarDatosCaja();
   }
 });
@@ -406,8 +456,11 @@ onMounted(() => cargarDatosCaja());
   font-family: inherit;
 }
 
-.btn-nuevo { 
-  padding: 12px 20px; 
+.input-mes { background: white; cursor: pointer; }
+.input-mes.filtro-activo { border-color: #e75480; color: #e75480; font-weight: 600; }
+
+.btn-nuevo {
+  padding: 12px 20px;
   border-radius: 12px; 
   border: none; 
   font-weight: 700; 
@@ -547,6 +600,21 @@ onMounted(() => cargarDatosCaja());
   color: #64748b;
   font-weight: 600;
 }
+
+.autor-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f0f4ff;
+  color: #4f46e5;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.autor-tag i { font-size: 0.7rem; }
+.autor-desconocido { color: #cbd5e1; }
 
 .importe-col { font-weight: 800; font-size: 1rem; }
 .importe-col.ingreso { color: #2ecc71; }

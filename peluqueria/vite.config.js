@@ -15,7 +15,12 @@ export default defineConfig({
       '/backend': {
         target: 'http://localhost/ruben-peluqueria/peluqueria', // La URL de tu Laragon
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/backend/, '/backend') 
+        rewrite: (path) => path.replace(/^\/backend/, '/backend')
+      },
+      // Imágenes subidas (avatares, productos) que sirve Laragon
+      '/uploads': {
+        target: 'http://localhost/ruben-peluqueria/peluqueria',
+        changeOrigin: true
       }
     }
   }

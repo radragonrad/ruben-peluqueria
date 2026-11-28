@@ -3,6 +3,8 @@ require_once __DIR__ . '/../../../private/config/db.php';
 require_once __DIR__ . '/../../../vendor/autoload.php';
 require_once 'admin_check.php';
 require_once __DIR__ . '/../../../private/includes/functions.php';
+require_once __DIR__ . '/lib_productos_reserva.php'; // productos de la reserva (validación, email, calendario)
+require_once __DIR__ . '/lib_colores_calendar.php';  // getColorIdPorServicio()
 
 // Importamos PHPMailer (ajusta las rutas si es necesario)
 require_once __DIR__ . '/../../addons/php/PHPMailer-master/src/Exception.php';
@@ -13,27 +15,6 @@ use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
 use Google\Client;
 use Google\Service\Calendar;
-
-/**
- * Devuelve el colorId de Google Calendar según el ID del servicio.
- * Ajusta los IDs según tu tabla `servicios`.
- *
- * Colores disponibles:
- *   1 Lavanda · 2 Salvia · 3 Uva      · 4 Tomate
- *   5 Plátano · 6 Mandarina · 7 Pavo real · 8 Grafito
- *   9 Arándano · 10 Albahaca · 11 Flamingo
- */
-function getColorIdPorServicio($servicio_id)
-{
-    $mapa = [
-        1 => '7',   // Arreglo de barba → Pavo real (azul)
-        2 => '2',   // Corte            → Salvia (verde)
-        3 => '6',   // Corte + Barba    → Mandarina (naranja)
-        4 => '5',   // Mechas           → Plátano (amarillo)
-    ];
-
-    return isset($mapa[$servicio_id]) ? $mapa[$servicio_id] : '8'; // Grafito por defecto
-}
 
 /**
  * FUNCIÓN REUTILIZADA DE confirmar_reserva.php
@@ -53,12 +34,13 @@ function agendarEnGoogleCalendar($datos, $pdo) {
         $duracion = intval($datos['duracion']); // intval por seguridad
         $end_time = date('Y-m-d\TH:i:s', strtotime($start_time . ' +' . $duracion . ' minutes'));        
 
-        $colorId = getColorIdPorServicio($datos['servicio_id']);
+        $colorId = getColorIdPorServicio($datos['servicio_id'], $datos['servicio_nombre'] ?? '', $datos['peluquero_nombre'] ?? '');
 
         $event = new Google\Service\Calendar\Event([
             'summary'     => 'Cita Peluquería: ' . $datos['servicio_nombre'],
             'location'    => 'C. San Jose, 9, 41808 Villanueva del Ariscal, Sevilla',
-            'description' => "Cliente: " . $datos['cliente_nombre'] . " (" . $datos['cliente_email'] . ") | Peluquero: " . $datos['peluquero_nombre'],
+            'description' => "Cliente: " . $datos['cliente_nombre'] . " (" . $datos['cliente_email'] . ") | Peluquero: " . $datos['peluquero_nombre']
+                . textoProductosCalendario(isset($datos['productos']) ? $datos['productos'] : []),
             'colorId'     => $colorId,
             'start'       => ['dateTime' => $start_time, 'timeZone' => 'Europe/Madrid'],
             'end'         => ['dateTime' => $end_time, 'timeZone' => 'Europe/Madrid'],
@@ -75,9 +57,12 @@ function agendarEnGoogleCalendar($datos, $pdo) {
         
         // Devolvemos el ID del evento creado
         return $eventCreated->getId();
-        
-    } catch (Exception $e) {
-        // Si falla Google, registramos el error pero no bloqueamos la app
+
+    } catch (\Throwable $e) {
+        // \Throwable (no Exception): el `use PHPMailer\PHPMailer\Exception;`
+        // de arriba hace que un `catch (Exception)` a secas NO capture las
+        // excepciones de Google (Google\Service\Exception), y el fallo
+        // acababa reventando sin control en vez de solo loguearse.
         error_log("Error Google Calendar: " . $e->getMessage());
         return null;
     }
@@ -107,6 +92,7 @@ function enviarEmailConfirmacionCita($datos) {
                 <p><strong>Servicio:</strong> {$datos['servicio_nombre']}</p>
                 <p><strong>Fecha:</strong> " . date('d/m/Y', strtotime($datos['fecha'])) . "</p>
                 <p><strong>Hora:</strong> " . substr($datos['hora'], 0, 5) . "h</p>
+                " . htmlProductosEmail(isset($datos['productos']) ? $datos['productos'] : [], isset($datos['servicio_precio']) ? $datos['servicio_precio'] : 0) . "
             </div>
             <div style='text-align: center; margin: 30px 0;'>
                 <a href='$enlace_cal' style='background-color: #bc9667; color: #ffffff; padding: 15px 25px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block;'>Añadir a mi Calendario</a>
@@ -144,22 +130,21 @@ try {
         // ── ACCIÓN: MODIFICAR RESERVA EXISTENTE ──────────────────────────────
         if (!empty($data['accion']) && $data['accion'] === 'modificar') {
 
-            if (empty($data['id']) || empty($data['peluquero_id']) || empty($data['servicio_id']) || empty($data['fecha']) || empty($data['hora'])) {
+            if (empty($data['id']) || empty($data['servicio_id']) || empty($data['fecha']) || empty($data['hora'])) {
                 echo json_encode(['success' => false, 'error' => 'Datos incompletos para modificar']);
                 exit;
             }
 
-            $id           = intval($data['id']);
-            $peluquero_id = intval($data['peluquero_id']);
-            $servicio_id  = intval($data['servicio_id']);
-            $fecha        = $data['fecha'];
-            $hora         = $data['hora'];
+            $id          = intval($data['id']);
+            $servicio_id = intval($data['servicio_id']);
+            $fecha       = $data['fecha'];
+            $hora        = $data['hora'];
 
             $pdo->beginTransaction();
 
             // Datos actuales antes de modificar (para log y Google)
             $stmtOld = $pdo->prepare("
-                SELECT r.google_event_id, r.fecha AS fecha_old, r.hora AS hora_old,
+                SELECT r.google_event_id, r.fecha AS fecha_old, r.hora AS hora_old, r.user_id, r.estado AS estado_actual,
                        u.nombre AS cliente_nombre, u.email AS cliente_email,
                        s.nombre AS servicio_old, up.nombre AS peluquero_old
                 FROM reservas r
@@ -178,25 +163,66 @@ try {
                 exit;
             }
 
-            // Datos del nuevo servicio y peluquero
+            // Datos del nuevo servicio. El peluquero_id se deriva SIEMPRE del
+            // servicio elegido (cada servicio pertenece a un único empleado).
             $stmtNew = $pdo->prepare("
                 SELECT s.nombre AS servicio_nombre, s.duracion_min AS duracion,
-                       up.nombre AS peluquero_nombre
-                FROM servicios s, peluqueros p
-                JOIN usuarios up ON p.usuario_id = up.id
-                WHERE s.id = ? AND p.id = ?
+                       s.peluquero_id, up.nombre AS peluquero_nombre
+                FROM servicios s
+                JOIN peluqueros p ON p.id = s.peluquero_id
+                JOIN usuarios up  ON up.id = p.usuario_id
+                WHERE s.id = ?
             ");
-            $stmtNew->execute([$servicio_id, $peluquero_id]);
+            $stmtNew->execute([$servicio_id]);
             $new = $stmtNew->fetch(PDO::FETCH_ASSOC);
 
-            // Actualizar reserva — solo si sigue PENDIENTE
-            $stmtUpd = $pdo->prepare("UPDATE reservas SET peluquero_id = ?, servicio_id = ?, fecha = ?, hora = ? WHERE id = ? AND estado = 'PENDIENTE'");
-            $stmtUpd->execute([$peluquero_id, $servicio_id, $fecha, $hora, $id]);
+            if (!$new) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'El servicio seleccionado no existe']);
+                exit;
+            }
 
-            if ($stmtUpd->rowCount() === 0) {
+            $peluquero_id = intval($new['peluquero_id']);
+
+            // Solo se pueden modificar citas PENDIENTES. Se comprueba el estado aparte, porque
+            // rowCount() cuenta solo las filas que cambian: si se modifican únicamente los
+            // productos (mismo servicio, fecha y hora) devolvería 0 aunque todo sea correcto.
+            if ($old['estado_actual'] !== 'PENDIENTE') {
                 $pdo->rollBack();
                 echo json_encode(['success' => false, 'error' => 'No se pudo modificar. La cita puede haber cambiado de estado.']);
                 exit;
+            }
+
+            // Actualizar reserva — el WHERE vuelve a exigir PENDIENTE por si cambió entre medias
+            $stmtUpd = $pdo->prepare("UPDATE reservas SET peluquero_id = ?, servicio_id = ?, fecha = ?, hora = ? WHERE id = ? AND estado = 'PENDIENTE'");
+            $stmtUpd->execute([$peluquero_id, $servicio_id, $fecha, $hora, $id]);
+
+            // Productos: si el panel los envía, la lista recibida sustituye a la que tenía la cita.
+            // Si no vienen (cliente antiguo), los productos actuales no se tocan.
+            if (array_key_exists('productos', $data)) {
+                $res_prod = guardarProductosReserva(
+                    $pdo, $id, intval($old['user_id']),
+                    parseProductosSolicitados($data['productos']), true
+                );
+                if (!$res_prod['ok']) {
+                    $pdo->rollBack();
+                    echo json_encode(['success' => false, 'error' => $res_prod['message']]);
+                    exit;
+                }
+                $lineas_cita = $res_prod['lineas'];
+            } else {
+                $lineas_cita = [];
+                try {
+                    $stmtL = $pdo->prepare("
+                        SELECT pr.nombre, rp.cantidad, rp.precio_unitario
+                        FROM reserva_productos rp JOIN productos pr ON pr.id = rp.producto_id
+                        WHERE rp.reserva_id = ?
+                    ");
+                    $stmtL->execute([$id]);
+                    $lineas_cita = $stmtL->fetchAll(PDO::FETCH_ASSOC);
+                } catch (PDOException $e_l) {
+                    error_log("guardar_reserva_admin: no se pudieron leer los productos de la cita - " . $e_l->getMessage());
+                }
             }
 
             // Actualizar Google Calendar si existe evento
@@ -213,12 +239,12 @@ try {
 
                     $event = $service->events->get($calendarId, $old['google_event_id']);
                     $event->setSummary('Cita Peluquería: ' . $new['servicio_nombre']);
-                    $event->setDescription("Cliente: {$old['cliente_nombre']} | Peluquero: {$new['peluquero_nombre']}");
-                    $event->setColorId(getColorIdPorServicio($servicio_id));
+                    $event->setDescription("Cliente: {$old['cliente_nombre']} | Peluquero: {$new['peluquero_nombre']}" . textoProductosCalendario($lineas_cita));
+                    $event->setColorId(getColorIdPorServicio($servicio_id, $new['servicio_nombre'], $new['peluquero_nombre']));
                     $event->setStart(new Google\Service\Calendar\EventDateTime(['dateTime' => $start_time, 'timeZone' => 'Europe/Madrid']));
                     $event->setEnd(new Google\Service\Calendar\EventDateTime(['dateTime' => $end_time,   'timeZone' => 'Europe/Madrid']));
                     $service->events->update($calendarId, $old['google_event_id'], $event);
-                } catch (Exception $ge) {
+                } catch (\Throwable $ge) {
                     error_log("Error actualizando Google Calendar: " . $ge->getMessage());
                     // No bloqueamos si falla Google
                 }
@@ -242,17 +268,27 @@ try {
             exit;
         }
 
-        // ── ACCIÓN: CREAR RESERVA NUEVA (código original intacto) ─────────────
-        if (!$data || empty($data['cliente_id']) || empty($data['servicio_id']) || empty($data['peluquero_id']) || empty($data['fecha']) || empty($data['hora'])) {        
+        // ── ACCIÓN: CREAR RESERVA NUEVA ────────────────────────────────────────
+        if (!$data || empty($data['cliente_id']) || empty($data['servicio_id']) || empty($data['fecha']) || empty($data['hora'])) {
             echo json_encode(["success" => false, "error" => "Datos incompletos"]);
             exit;
         }
 
         $user_id = intval($data['cliente_id']);
         $servicio_id = intval($data['servicio_id']);
-        $peluquero_id = intval($data['peluquero_id']);
         $fecha = $data['fecha'];
         $hora = $data['hora'];
+        $productos_solicitados = parseProductosSolicitados(isset($data['productos']) ? $data['productos'] : []);
+
+        // El peluquero_id se deriva SIEMPRE del servicio elegido.
+        $stmt_serv = $pdo->prepare("SELECT peluquero_id FROM servicios WHERE id = ?");
+        $stmt_serv->execute([$servicio_id]);
+        $peluquero_id = intval($stmt_serv->fetchColumn());
+
+        if (!$peluquero_id) {
+            echo json_encode(["success" => false, "error" => "El servicio seleccionado no existe"]);
+            exit;
+        }
 
         try {
             $pdo->beginTransaction();
@@ -282,10 +318,23 @@ try {
             if ($stmt_insert->execute([$user_id, $servicio_id, $peluquero_id, $fecha, $hora])) {
                 $id_reserva_local = $pdo->lastInsertId(); // El ID que acaba de crear MySQL
 
+                // 1b. Productos de la cita (opcional): se validan stock y precios en la BD
+                $lineas_productos = [];
+                if (!empty($productos_solicitados)) {
+                    $res_prod = guardarProductosReserva($pdo, $id_reserva_local, $user_id, $productos_solicitados);
+                    if (!$res_prod['ok']) {
+                        $pdo->rollBack();
+                        echo json_encode(['success' => false, 'error' => $res_prod['message']]);
+                        exit;
+                    }
+                    $lineas_productos = $res_prod['lineas'];
+                }
+
                 // 2. Obtener datos para Google y Email
                 $stmt_info = $pdo->prepare("
-                    SELECT u_cliente.nombre AS cliente_nombre, u_cliente.email AS cliente_email, 
-                        s.nombre AS servicio_nombre, u_peluquero.nombre AS peluquero_nombre, s.duracion_min AS duracion
+                    SELECT u_cliente.nombre AS cliente_nombre, u_cliente.email AS cliente_email,
+                        s.nombre AS servicio_nombre, s.precio AS servicio_precio,
+                        u_peluquero.nombre AS peluquero_nombre, s.duracion_min AS duracion
                     FROM usuarios u_cliente
                     CROSS JOIN servicios s
                     JOIN peluqueros p ON p.id = ?
@@ -302,9 +351,11 @@ try {
                         'cliente_nombre'   => $info['cliente_nombre'],
                         'cliente_email'    => $info['cliente_email'],
                         'servicio_nombre'  => $info['servicio_nombre'],
+                        'servicio_precio'  => $info['servicio_precio'],
                         'peluquero_nombre' => $info['peluquero_nombre'],
                         'duracion'         => $info['duracion'],
                         'servicio_id'      => $servicio_id,
+                        'productos'        => $lineas_productos,
                     ];
 
                     // 3. MANDAR A GOOGLE Y OBTENER EL ID DEL EVENTO
@@ -326,6 +377,8 @@ try {
         }
 
     }
-} catch (Exception $e) {
+} catch (\Throwable $e) {
+    // \Throwable para que esto actúe de verdad como red de seguridad final,
+    // sin depender de qué clase "Exception" quede aliasada por los `use` de arriba.
     echo json_encode(["success" => false, "error" => $e->getMessage()]);
 }

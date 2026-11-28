@@ -55,14 +55,18 @@ try {
 
     // --- MODO LECTURA (GET) ---
     if ($metodo === 'GET') {
+        // Por defecto solo los usuarios visibles; con ?eliminados=1 solo los eliminados (borrado lógico)
+        $flagEliminado = (($_GET['eliminados'] ?? '') === '1') ? 1 : 0;
+
         $sql = "SELECT u.*, p.especialidad, p.avatar,
                 (SELECT GROUP_CONCAT(CONCAT(e.nombre, ':', e.color, ':', e.id)) 
                  FROM usuarios_etiquetas ce 
                  JOIN etiquetas e ON ce.etiqueta_id = e.id 
                  WHERE ce.usuario_id = u.id) as etiquetas_info
-                FROM usuarios u 
-                LEFT JOIN peluqueros p ON u.id = p.usuario_id 
-                ORDER BY u.id DESC";
+                FROM usuarios u
+                LEFT JOIN peluqueros p ON u.id = p.usuario_id
+                WHERE u.eliminado = $flagEliminado
+                ORDER BY " . ($flagEliminado ? "u.fecha_eliminacion DESC, u.id DESC" : "u.id DESC");
         
         $stmt = $pdo->query($sql);
         $usuarios = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -87,7 +91,54 @@ try {
     if ($metodo === 'POST') {
         $data = $_POST; // FormData enviado desde Vue
         $id = (isset($data['id']) && $data['id'] !== 'undefined' && !empty($data['id'])) ? $data['id'] : null;
-        
+
+        // --- RESTAURAR: el usuario vuelve a ser visible y queda activo ---
+        if (($data['accion'] ?? '') === 'restaurar') {
+            if (!$id) {
+                http_response_code(400);
+                ob_clean();
+                echo json_encode(["success" => false, "error" => "Falta el id del usuario"]);
+                exit;
+            }
+            $pdo->beginTransaction();
+            $pdo->prepare("UPDATE usuarios SET eliminado = 0, fecha_eliminacion = NULL, activo = 1 WHERE id = ?")->execute([$id]);
+            // Si es staff, su perfil de peluquero vuelve a estar activo (el borrado lo desactivó)
+            $pdo->prepare("
+                UPDATE peluqueros p
+                JOIN usuarios u ON u.id = p.usuario_id
+                SET p.activo = 1
+                WHERE p.usuario_id = ? AND u.rol IN ('admin', 'empleado')
+            ")->execute([$id]);
+            $pdo->commit();
+            ob_clean();
+            echo json_encode(["success" => true, "mensaje" => "Usuario reactivado"]);
+            exit;
+        }
+
+        // --- BORRADO LÓGICO: se oculta el usuario, no se elimina la fila ---
+        if (($data['accion'] ?? '') === 'eliminar') {
+            if (!$id) {
+                http_response_code(400);
+                ob_clean();
+                echo json_encode(["success" => false, "error" => "Falta el id del usuario"]);
+                exit;
+            }
+            if ((int)$id === (int)($_SESSION['user_id'] ?? 0)) {
+                http_response_code(400);
+                ob_clean();
+                echo json_encode(["success" => false, "error" => "No puedes eliminar tu propio usuario"]);
+                exit;
+            }
+            $pdo->beginTransaction();
+            // activo = 0 también impide el login y que aparezca como peluquero en reservas
+            $pdo->prepare("UPDATE usuarios SET eliminado = 1, activo = 0, fecha_eliminacion = NOW() WHERE id = ?")->execute([$id]);
+            $pdo->prepare("UPDATE peluqueros SET activo = 0 WHERE usuario_id = ?")->execute([$id]);
+            $pdo->commit();
+            ob_clean();
+            echo json_encode(["success" => true, "mensaje" => "Usuario eliminado"]);
+            exit;
+        }
+
         // Procesar etiquetas (vienen como string separado por comas)
         $etiquetas_ids = !empty($data['etiquetas_ids']) ? explode(',', $data['etiquetas_ids']) : [];
 

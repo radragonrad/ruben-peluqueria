@@ -3,6 +3,7 @@
 // __DIR__ asegura que la ruta sea relativa a la ubicación de este archivo
 require_once __DIR__ . '/../../../private/config/db.php';
 require_once 'admin_check.php';
+requerirAdmin(); // dinero: solo el administrador (los empleados usan caja_empleado.php)
 header('Content-Type: application/json');
 
 try {

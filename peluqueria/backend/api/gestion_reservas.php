@@ -29,14 +29,21 @@ try {
 
         $sql = "SELECT
                     r.id, r.fecha, r.hora, r.estado, r.metodo_pago, r.google_event_id,
-                    r.peluquero_id, r.servicio_id,
+                    r.peluquero_id, r.servicio_id, r.user_id,
                     u.nombre  AS cliente_nombre,
                     u.email   AS cliente_email,
                     u.telefono AS cliente_telefono,
                     s.nombre       AS servicio_nombre,
                     s.duracion_min AS duracion,
                     s.precio,
-                    up.nombre AS peluquero_nombre
+                    up.nombre AS peluquero_nombre,
+                    (SELECT GROUP_CONCAT(CONCAT(pr.nombre, ' x', rp.cantidad) ORDER BY pr.nombre SEPARATOR ', ')
+                       FROM reserva_productos rp
+                       JOIN productos pr ON pr.id = rp.producto_id
+                      WHERE rp.reserva_id = r.id) AS productos_texto,
+                    (SELECT COALESCE(SUM(rp.cantidad * rp.precio_unitario), 0)
+                       FROM reserva_productos rp
+                      WHERE rp.reserva_id = r.id) AS productos_total
                 FROM reservas r
                 JOIN usuarios  u  ON r.user_id      = u.id
                 JOIN servicios s  ON r.servicio_id   = s.id
@@ -55,6 +62,36 @@ try {
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $resultados = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        // Productos de cada cita con id y cantidad, para poder editarlos desde el panel
+        $lineasPorReserva = [];
+        if (!empty($resultados)) {
+            try {
+                $ids = array_column($resultados, 'id');
+                $marcas = implode(',', array_fill(0, count($ids), '?'));
+                $stmtL = $pdo->prepare("
+                    SELECT rp.reserva_id, rp.producto_id, pr.nombre, rp.cantidad, rp.precio_unitario
+                    FROM reserva_productos rp
+                    JOIN productos pr ON pr.id = rp.producto_id
+                    WHERE rp.reserva_id IN ($marcas)
+                    ORDER BY pr.nombre ASC
+                ");
+                $stmtL->execute($ids);
+                foreach ($stmtL->fetchAll(PDO::FETCH_ASSOC) as $l) {
+                    $lineasPorReserva[$l['reserva_id']][] = [
+                        'producto_id'     => (int)$l['producto_id'],
+                        'nombre'          => $l['nombre'],
+                        'cantidad'        => (int)$l['cantidad'],
+                        'precio_unitario' => (float)$l['precio_unitario'],
+                    ];
+                }
+            } catch (PDOException $e) {
+                error_log("gestion_reservas: productos_lineas no disponibles - " . $e->getMessage());
+            }
+        }
+        foreach ($resultados as $i => $r) {
+            $resultados[$i]['productos_lineas'] = isset($lineasPorReserva[$r['id']]) ? $lineasPorReserva[$r['id']] : [];
+        }
 
         // Limpiamos etiquetas_raw si existiera en el futuro (por ahora la columna no está en el SELECT)
         foreach ($resultados as &$reserva) {
@@ -116,7 +153,7 @@ try {
 
             // Obtenemos info de la reserva antes de modificar (para el log y Google)
             $stmtInfo = $pdo->prepare("
-                SELECT r.google_event_id,
+                SELECT r.google_event_id, r.estado AS estado_anterior,
                        u.nombre AS cliente_nombre, u.email AS cliente_email,
                        s.nombre AS servicio_nombre,
                        r.fecha, r.hora
@@ -132,6 +169,25 @@ try {
             // Actualizamos estado
             $stmt = $pdo->prepare("UPDATE reservas SET estado = ?, metodo_pago = ?, motivo_cancelacion = ? WHERE id = ?");
             $stmt->execute([$estado, $metodo_pago, $motivo, $id]);
+
+            // Stock de los productos de la cita: baja al completarla y se devuelve si se
+            // revierte. Los productos sin control de stock (stock NULL) no se tocan.
+            $estado_anterior = $infoReserva['estado_anterior'] ?? null;
+            if ($estado === 'COMPLETADA' && $estado_anterior !== 'COMPLETADA') {
+                $pdo->prepare("
+                    UPDATE productos p
+                    JOIN reserva_productos rp ON rp.producto_id = p.id
+                    SET p.stock = GREATEST(p.stock - rp.cantidad, 0)
+                    WHERE rp.reserva_id = ? AND p.stock IS NOT NULL
+                ")->execute([$id]);
+            } elseif ($estado !== 'COMPLETADA' && $estado_anterior === 'COMPLETADA') {
+                $pdo->prepare("
+                    UPDATE productos p
+                    JOIN reserva_productos rp ON rp.producto_id = p.id
+                    SET p.stock = p.stock + rp.cantidad
+                    WHERE rp.reserva_id = ? AND p.stock IS NOT NULL
+                ")->execute([$id]);
+            }
 
             // Eliminar de Google Calendar si se anula
             if ($google_event_id && in_array($estado, ['ANULADA LOCAL', 'ANULADA WEB'])) {
